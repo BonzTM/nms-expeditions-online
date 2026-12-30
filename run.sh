@@ -21,7 +21,7 @@ fi
 # Running pip as root with a preserved environment is a security risk.
 if ! python3 -c "import cryptography" &>/dev/null; then
     echo "Installing required package: cryptography..."
-    pip3 install cryptography
+    pip3 install -r "$(dirname "$0")/requirements.txt"
 fi
 
 # Verify the dependency is importable

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nms-expeditions-online"
-version = "1.1.1"
+version = "1.1.2"
 description = "Play old No Man's Sky expeditions online with full multiplayer"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,7 +21,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
-    "cryptography>=42,<45",
+    "cryptography>=49,<52",
 ]
 
 [project.optional-dependencies]

@@ -222,12 +222,12 @@ None of this applies on Linux — Proton/Wine's TLS implementation does not perf
 ### Requirements
 
 - Python 3.10+
-- `cryptography` package (`pip install cryptography`)
+- `cryptography` package 49 or newer (`pip install -r requirements.txt`)
 
 ### Running directly
 
 ```bash
-pip install cryptography
+pip install -r requirements.txt
 sudo python3 -m nms_expeditions_online
 ```
 
@@ -236,7 +236,7 @@ sudo python3 -m nms_expeditions_online
 On a Windows machine:
 
 ```bash
-pip install cryptography pyinstaller
+pip install -r requirements.txt pyinstaller
 python build.py
 ```
 

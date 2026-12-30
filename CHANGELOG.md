@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] - 2026-12-30
+
+### Security
+
+- Require `cryptography` 49 or newer. Earlier versions have three high-severity advisories: GHSA-r6ph-v2qm-q3c2, GHSA-537c-gmf6-5ccf and GHSA-jwv3-5hgf-82ww
+
+### Added
+
+- Tests that generate the certificates and complete a TLS handshake with them
+- Weekly dependency updates through Dependabot
+
+### Changed
+
+- The Windows build, `run.sh` and the README install `cryptography` from `requirements.txt`, so all of them use the same version range
+
 ## [1.1.1] - 2026-03-15
 
 ### Added
