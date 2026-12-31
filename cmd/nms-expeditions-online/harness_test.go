@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -127,7 +129,8 @@ const (
 	rootsControlMode = "roots control" // without ignoreEnvironment
 )
 
-// showRoots prints whether the system trusts the CA in this file.
+// showRoots prints whether the system trusts the CA in this file, and whether GODEBUG has
+// an effect.
 func showRoots(path string) error {
 	der, err := os.ReadFile(path)
 	if err != nil {
@@ -143,6 +146,8 @@ func showRoots(path string) error {
 	}
 	_, err = ca.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 	fmt.Print("trusted: ", err == nil)
+	_, err = rsa.GenerateKey(rand.Reader, 512) // the standard library allows it only with rsa1024min=0
+	fmt.Print(", weak keys: ", err == nil)
 	return nil
 }
 

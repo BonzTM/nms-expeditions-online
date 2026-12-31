@@ -66,6 +66,17 @@ func TestTheLastLineNeedsNoLineEnd(t *testing.T) {
 	})
 }
 
+// A line that is longer than the buffer is one answer.
+func TestLongLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := launch(t, setup{files: oneFile})
+		p.enter(strings.Repeat("9", 100_000))
+		if got := strings.Count(p.output(), "Choice: "); got != 2 {
+			t.Errorf("%d questions, want 2", got)
+		}
+	})
+}
+
 func TestOtherAnswersChangeNothing(t *testing.T) {
 	for name, test := range map[string]struct {
 		installed bool
@@ -73,7 +84,6 @@ func TestOtherAnswersChangeNothing(t *testing.T) {
 		want      string
 	}{
 		"menu":      {false, []string{"9"}, "Choice: "},
-		"long line": {false, []string{strings.Repeat("1", 100_000)}, "Choice: "},
 		"install":   {false, []string{"1", "yes"}, "Choice: "},
 		"uninstall": {true, []string{"3", "y"}, "\nUninstall cancelled.\n\n" + pause},
 		"run":       {false, []string{"2"}, "Hosts file not installed. Please install first.\n\n" + pause},

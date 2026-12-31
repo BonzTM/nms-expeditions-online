@@ -287,6 +287,9 @@ func TestSessionInOnePipe(t *testing.T) {
 	}
 	p.expectExit(0)
 	l.requireClean()
+	if strings.Contains(p.output(), "\x1b") {
+		t.Error("a pipe gets codes for a screen")
+	}
 	if got := l.hosts(); got != userLines {
 		t.Errorf("hosts file = %q", got)
 	}
