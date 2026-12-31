@@ -9,7 +9,6 @@ https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-sessi
 import ctypes
 import os
 import subprocess
-import sys
 import threading
 from ctypes import wintypes
 from pathlib import Path
@@ -22,20 +21,9 @@ _STILL_ACTIVE = 259
 _SIZE = 200 | (50 << 16)  # COORD: 200 columns, 50 rows
 
 
-# The event also reaches the helper. AttachConsole resets the handlers, so the helper sets its own one afterwards.
-_SEND_BREAK = """
-import ctypes, sys
-from ctypes import wintypes
-kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-ignore = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(lambda event: True)
-kernel.FreeConsole()
-if (
-    not kernel.AttachConsole(int(sys.argv[1]))
-    or not kernel.SetConsoleCtrlHandler(ignore, True)
-    or not kernel.GenerateConsoleCtrlEvent(1, 0)
-):
-    sys.exit(f"error {ctypes.get_last_error()}")
-"""
+# Ctrl+Break as a pseudo console receives it from a terminal: key; scan code; character; down; modifiers; repeat.
+# https://github.com/microsoft/terminal/blob/main/doc/specs/%234999%20-%20Improved%20keyboard%20handling%20in%20Conpty.md
+_CTRL_BREAK_KEY = b"\x1b[17;29;0;1;8;1_\x1b[3;70;3;1;264;1_\x1b[3;70;3;0;264;1_\x1b[17;29;0;0;0;1_"
 
 
 class _StartupInfo(ctypes.Structure):
@@ -210,11 +198,8 @@ class ConsoleProgram(Menu):
         return None if code.value == _STILL_ACTIVE else code.value
 
     def press_ctrl_break(self) -> None:
-        """No text stands for this key. A helper joins the console and sends the event."""
-        pid = str(self._process.dwProcessId)
-        done = subprocess.run([sys.executable, "-I", "-c", _SEND_BREAK, pid], capture_output=True, timeout=20)
-        if done.returncode:
-            raise OSError(f"cannot send Ctrl+Break: {done.returncode:#x} {done.stderr.decode(errors='replace')[-300:]}")
+        """Press the real key. A generated event would not end the read of the prompt, so it proves less."""
+        self._write(_CTRL_BREAK_KEY)
 
     def close_window(self) -> None:
         """Windows sends CTRL_CLOSE_EVENT to the program. The call can wait for the program, so it gets a thread."""

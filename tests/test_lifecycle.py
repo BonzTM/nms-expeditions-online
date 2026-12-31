@@ -313,7 +313,9 @@ def test_the_revocation_address_belongs_to_one_run(make):
 
 
 @pytest.mark.parametrize("case", ["same", "other-expedition", "not-running"])
-def test_ac18_the_self_test_compares_the_answer_with_the_chosen_expedition(make, tmp_path, case):
+def test_ac18_the_self_test_compares_the_answer_with_the_chosen_expedition(make, tmp_path, monkeypatch, case):
+    # On Windows the self-test asks the real root store, which these tests never change. The exe proves that part.
+    monkeypatch.setattr("nms_expeditions_online.self_test.is_windows", lambda: False)
     proxy = make()
     proxy.start()
     if case == "other-expedition":
