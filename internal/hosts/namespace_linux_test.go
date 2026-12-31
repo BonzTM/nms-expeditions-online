@@ -182,6 +182,12 @@ func testOwner(t *testing.T) {
 	t.Helper()
 	file := newFile(t, user)
 	foreign(t, file.path)
+	// An open file keeps its inode number. Without this, ext4 gives the number to the second new file.
+	original, err := os.Open(file.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = original.Close() }()
 	inode := statAt(t, file.path).Ino
 	installAndUninstall(t, file, file.path)
 	if statAt(t, file.path).Ino == inode {
