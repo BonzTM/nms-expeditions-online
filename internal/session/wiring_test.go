@@ -98,6 +98,8 @@ func (m *memoryStore) Remove(ca []byte) ([]string, error) {
 	return nil, nil
 }
 
+func (*memoryStore) RemovalCommand([]byte) string { return "" }
+
 func (m *memoryStore) RemoveLeftovers() ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -31,6 +31,9 @@ type TrustStore interface {
 	Remove(ca []byte) (commands []string, err error)
 	// RemoveLeftovers removes each CA of an earlier run.
 	RemoveLeftovers() (commands []string, err error)
+	// RemovalCommand returns the command for this CA. It does not use the store, because a
+	// session needs it when Remove does not return. The session asks only on Windows.
+	RemovalCommand(ca []byte) string
 }
 
 // Certificates is the key material of one run.
@@ -92,7 +95,7 @@ type Adapters struct {
 }
 
 // Session starts and stops the proxy of one process. Use one Session for the life of the
-// process: it remembers a CA that it could not remove. Several goroutines can use it at the
+// process: it remembers a CA or a server that it could not remove. Several goroutines can use it at the
 // same time.
 type Session struct {
 	adapters Adapters
@@ -177,7 +180,7 @@ func (s *Session) claim(ctx context.Context, expedition core.Expedition) (*run, 
 		if !isClosed(s.current.ended) {
 			return nil, nil, &Error{Problem: ProblemRunning}
 		}
-		a.trusted = s.current.attempt.trusted
+		a.trusted, a.servers = s.current.attempt.trusted, s.current.attempt.servers
 	}
 	r, ctx := newRun(ctx, a)
 	s.current = r
@@ -217,7 +220,7 @@ func (s *Session) Stop() error {
 	select {
 	case <-r.ended:
 	case <-time.After(stopLimit):
-		return &Error{Problem: ProblemStopTimeout}
+		return &Error{Problem: ProblemStopTimeout, Commands: r.attempt.removalCommands()}
 	}
 	return r.problem.orNil()
 }
@@ -237,12 +240,12 @@ func (s *Session) RemoveLeftovers() error {
 	return r.problem.orNil()
 }
 
-// last returns the run that a Stop must wait for. If the undo of the last one failed, it
-// is a new one that only tries that again.
+// last returns the run that a Stop must wait for. If the last one left something, it is a
+// new one that only tries the undo again.
 func (s *Session) last() *run {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current == nil || !isClosed(s.current.ended) || s.current.problem == nil {
+	if s.current == nil || !isClosed(s.current.ended) || s.current.problem == nil && s.current.attempt.isClean() {
 		return s.current
 	}
 	r, _ := newRun(context.Background(), s.current.attempt)

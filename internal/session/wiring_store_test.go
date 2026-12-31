@@ -13,6 +13,10 @@ func (a storeAdapter) Remove(ca []byte) ([]string, error) {
 	return commandsOf(a.store.Remove(truststore.ThumbprintOf(ca)))
 }
 
+func (storeAdapter) RemovalCommand(ca []byte) string {
+	return truststore.ThumbprintOf(ca).RemovalCommand()
+}
+
 func (a storeAdapter) RemoveLeftovers() ([]string, error) {
 	return commandsOf(a.store.RemoveLeftovers())
 }

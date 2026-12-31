@@ -35,7 +35,10 @@ type attempt struct {
 	addresses        map[string]netip.Addr
 	roots            *x509.CertPool
 	certificates     *Certificates
-	servers          []Server
+	// servers has each server that can still run, also one that an earlier run could not end.
+	servers []Server
+
+	mu sync.Mutex // guards trusted, because a Stop that waits in vain reads it
 	// trusted has each CA that can be in the store, also one that an earlier run could not
 	// remove.
 	trusted [][]byte
@@ -64,9 +67,7 @@ func (a *attempt) start(ctx context.Context) *Error {
 }
 
 func (a *attempt) openGamePort(ctx context.Context) (failure *Error) {
-	if a.game, failure = a.open(ctx, gamePort); failure == nil {
-		a.adapters.Console.Log(fmt.Sprintf("Loaded expedition: SeasonId=%s", a.expedition.SeasonID))
-	}
+	a.game, failure = a.open(ctx, gamePort)
 	return failure
 }
 
@@ -90,7 +91,7 @@ func (a *attempt) open(ctx context.Context, port uint16) (net.Listener, *Error) 
 			return nil, &Error{Problem: ProblemPort, Port: port, Err: err}
 		}
 		if ctx.Err() != nil || !time.Now().Before(a.portDeadline) {
-			return nil, &Error{Problem: ProblemPortBusy, Port: port, CanBeGame: a.system.Windows, Err: err}
+			return nil, &Error{Problem: ProblemPortBusy, Port: port, Err: err}
 		}
 		select {
 		case <-ctx.Done():
@@ -104,7 +105,7 @@ func (a *attempt) removeLeftovers(context.Context) *Error {
 	if err != nil {
 		return &Error{Problem: ProblemLeftover, Commands: commands, Err: err}
 	}
-	a.trusted = nil
+	a.setTrusted(nil)
 	return nil
 }
 
@@ -133,7 +134,7 @@ func (a *attempt) loadRoots(context.Context) *Error {
 func (a *attempt) makeCertificates(context.Context) *Error {
 	made, err := a.adapters.Certificates(time.Now())
 	if err != nil {
-		return &Error{Problem: ProblemCertificates, Err: err}
+		return &Error{Problem: ProblemServers, Err: fmt.Errorf("create the certificates: %w", err)}
 	}
 	a.certificates = made
 	return nil
@@ -170,7 +171,7 @@ func (a *attempt) upstream() Upstream { return Upstream{Addresses: a.addresses, 
 
 func (a *attempt) trust(context.Context) *Error {
 	// Before the call, because a call that reports a failure can still have added it.
-	a.trusted = append(a.trusted, a.certificates.CA)
+	a.setTrusted(append(a.canBeTrusted(), a.certificates.CA))
 	if err := a.adapters.TrustStore.Add(a.certificates.CA); err != nil {
 		return &Error{Problem: ProblemTrust, Err: err}
 	}
@@ -193,15 +194,46 @@ func (a *attempt) undo() *Error {
 }
 
 func (a *attempt) distrust() (commands []string, err error) {
-	a.trusted = slices.DeleteFunc(a.trusted, func(ca []byte) bool {
+	var left [][]byte
+	for _, ca := range a.canBeTrusted() {
 		byHand, failure := a.adapters.TrustStore.Remove(ca)
-		commands, err = append(commands, byHand...), errors.Join(err, failure)
-		return failure == nil
-	})
+		if failure != nil {
+			commands, err, left = append(commands, byHand...), errors.Join(err, failure), append(left, ca)
+		}
+	}
+	a.setTrusted(left)
 	return commands, err
 }
 
-// close ends the servers at the same time, because each can take two seconds.
+// canBeTrusted returns a copy.
+func (a *attempt) canBeTrusted() [][]byte {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.trusted)
+}
+
+func (a *attempt) setTrusted(cas [][]byte) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.trusted = cas
+}
+
+// removalCommands is for a Stop that did not get a result in time.
+func (a *attempt) removalCommands() []string {
+	if !a.system.Windows {
+		return nil
+	}
+	var commands []string
+	for _, ca := range a.canBeTrusted() {
+		commands = append(commands, a.adapters.TrustStore.RemovalCommand(ca))
+	}
+	return commands
+}
+
+func (a *attempt) isClean() bool { return len(a.canBeTrusted()) == 0 && len(a.servers) == 0 }
+
+// close ends the servers at the same time, because each can take two seconds. It keeps
+// those that did not end.
 func (a *attempt) close() error {
 	failed := make([]error, len(a.servers))
 	var group sync.WaitGroup
@@ -209,6 +241,13 @@ func (a *attempt) close() error {
 		group.Go(func() { failed[i] = server.Stop() })
 	}
 	group.Wait()
+	var left []Server
+	for i, server := range a.servers {
+		if failed[i] != nil {
+			left = append(left, server)
+		}
+	}
+	a.servers = left
 	for _, listener := range []net.Listener{a.game, a.revocation} {
 		if listener == nil {
 			continue
