@@ -128,6 +128,8 @@ drive_with_sudo() {
     check "AC-24 the starts changed no file of the archive" files-after.txt changed_no_file
 }
 
+refuses_the_processor() { exits processor 1 && has processor 'needs an x86-64 processor.*aarch64' && has processor 'releases/tag/1\.1\.3'; }
+
 # Some tools extract without the permissions, and some disks refuse every program.
 drive_without_permission() {
     docker exec --user player "$container" chmod a-x "$app/nms-expeditions-online" "$app/run.sh"
@@ -136,6 +138,11 @@ drive_without_permission() {
         names_a_command no-permission 'lost its permission' 'chmod +x'
     start permission-followed "$app" "$(printed no-permission 'chmod +x') && ./run.sh"
     check "AC-24 the named chmod works" permission-followed.txt showed_season permission-followed 99
+
+    # A uname that says ARM stands for the other computer.
+    as_root 'mkdir /tmp/arm && printf "#!/bin/sh\necho aarch64\n" >/tmp/arm/uname && chmod +x /tmp/arm/uname'
+    start processor /usr "PATH=/tmp/arm:\$PATH '$app/run.sh'"
+    check "AC-24 on another processor, run.sh names 1.1.3" processor.txt refuses_the_processor
 
     docker exec --user player "$container" cp -r "$app" "/media/disk/my tool"
     start no-exec-disk /usr "bash '/media/disk/my tool/run.sh'"

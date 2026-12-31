@@ -40,6 +40,16 @@ print_su_command() {
     printf '  su root -c %q\n' "${command# }"
 }
 
+# With another processor, sudo would only show a syntax error.
+require_processor() {
+    local processor
+    processor="$(uname -m)"
+    if [ "$processor" = x86_64 ]; then return; fi
+    fail "This program needs an x86-64 processor. This computer has $processor." \
+        "Use version 1.1.3: https://github.com/BonzTM/nms-expeditions-online/releases/tag/1.1.3"
+}
+
+require_processor
 require_program
 if [ "$EUID" -eq 0 ]; then exec "$program" "$@"; fi
 if ! command -v sudo >/dev/null; then
