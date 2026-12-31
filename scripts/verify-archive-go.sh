@@ -55,7 +55,7 @@ showed_season() { showed_menu "$1" && has "$1" "SeasonId=$2\b"; }
 
 # Only the program needs sudo here, so the player gets it before the network goes.
 prepare() {
-    container="$(docker run --detach --init --hostname localhost --label nms-verify=archive "$1" sleep 1800)" || die "cannot start $1"
+    container="$(docker run --detach --init --hostname localhost --tmpfs /media/disk:mode=1777,noexec --label nms-verify=archive "$1" sleep 1800)" || die "cannot start $1"
     as_root '
         set -e
         if command -v apt-get; then
@@ -108,8 +108,9 @@ root_ran_only_the_program() {
         && grep -qE 'COMMAND=.*/nms-expeditions-online/nms-expeditions-online$' "$evidence/sudo.txt"
 }
 
-printed_command() { sed -n 's/^  \(su root .*\)$/\1/p' "$evidence/$1.txt"; }
-names_the_next_step() { exits "$1" 1 && has "$1" 'sudo is not installed' && [ -n "$(printed_command "$1")" ]; }
+# printed <evidence name> <first words>: the command that run.sh names
+printed() { sed -n "s/^  \($2 .*\)\$/\1/p" "$evidence/$1.txt"; }
+names_a_command() { exits "$1" 1 && has "$1" "$2" && [ -n "$(printed "$1" "$3")" ]; }
 
 drive_with_sudo() {
     files >"$evidence/files-before.txt"
@@ -127,12 +128,30 @@ drive_with_sudo() {
     check "AC-24 the starts changed no file of the archive" files-after.txt changed_no_file
 }
 
+# Some tools extract without the permissions, and some disks refuse every program.
+drive_without_permission() {
+    docker exec --user player "$container" chmod a-x "$app/nms-expeditions-online" "$app/run.sh"
+    start no-permission /usr "bash '$app/run.sh'"
+    check "AC-24 without the permission to start, run.sh names chmod" no-permission.txt \
+        names_a_command no-permission 'lost its permission' 'chmod +x'
+    start permission-followed "$app" "$(printed no-permission 'chmod +x') && ./run.sh"
+    check "AC-24 the named chmod works" permission-followed.txt showed_season permission-followed 99
+
+    docker exec --user player "$container" cp -r "$app" "/media/disk/my tool"
+    start no-exec-disk /usr "bash '/media/disk/my tool/run.sh'"
+    check "AC-24 on a disk that refuses programs, run.sh names the move" no-exec-disk.txt \
+        names_a_command no-exec-disk 'does not allow programs' mv
+    start moved /usr "$(printed no-exec-disk mv) && ~/'my tool/run.sh'"
+    check "AC-24 the named move works" moved.txt showed_season moved 99
+}
+
 drive_without_sudo() {
     as_root 'mv /usr/bin/sudo /usr/bin/no-sudo' || die "cannot hide sudo"
     start no-sudo "$downloads" "'$app/run.sh' 'my expedition.json'"
-    check "AC-24 without sudo, run.sh names the next step" no-sudo.txt names_the_next_step no-sudo
+    check "AC-24 without sudo, run.sh names the next step" no-sudo.txt \
+        names_a_command no-sudo 'sudo is not installed' 'su root'
     typed=$'test\n'
-    start no-sudo-followed "$downloads" "$(printed_command no-sudo)"
+    start no-sudo-followed "$downloads" "$(printed no-sudo 'su root')"
     check "AC-24 the named command works" no-sudo-followed.txt showed_season no-sudo-followed 22
 }
 
@@ -148,6 +167,7 @@ main() {
     check "AC-24 the system has no network" network.txt has_no_network
     check "AC-24 the system has no Python" python.txt has_no_python
     drive_with_sudo
+    drive_without_permission
     drive_without_sudo
 
     echo "$2: $((passed + failed)) checks, $passed passed, $failed failed"
