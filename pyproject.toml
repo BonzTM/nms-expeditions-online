@@ -31,7 +31,7 @@ Repository = "https://github.com/BonzTM/nms-expeditions-online"
 Issues = "https://github.com/BonzTM/nms-expeditions-online/issues"
 
 [project.scripts]
-nms-expeditions-online = "nms_expeditions_online.app:main"
+nms-expeditions-online = "nms_expeditions_online.__main__:main"
 
 [dependency-groups]
 dev = [

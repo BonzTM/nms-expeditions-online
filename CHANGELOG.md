@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The root certificate is removed when you press Enter or Ctrl+C, close the window or end the program with a signal. If the removal fails, the tool shows the command that removes it. An uninstall and the next run of the proxy remove a certificate that a crash or a Windows shutdown left
 - The tool window no longer shows the part of an address after `?`, which can hold private data
 - The proxy ignores DNS answers that do not match its question
+- Environment variables of OpenSSL, for example `SSL_CERT_FILE`, no longer change what the program trusts
 
 ## [1.1.2] - 2026-12-30
 
