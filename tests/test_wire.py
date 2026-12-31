@@ -190,8 +190,9 @@ def test_ac11_two_requests_in_one_write_get_two_answers(proxy, upstream):
         (chunked(b"A\r\n0\r\n\r\nB", b"end"), b"A\r\n0\r\n\r\nBend"),
         (b"HTTP/1.1 200 OK\r\nX-Real: yes\r\n\r\nno length", b"no length"),
         (reply(b"plain"), b"plain"),
+        (reply(b"plain", "Transfer-Encoding: identity"), b"plain"),
     ],
-    ids=["crlf-0-crlf", "no-length", "length"],
+    ids=["crlf-0-crlf", "no-length", "length", "identity"],
 )
 def test_ac11_the_answer_arrives_complete_and_the_connection_stays_usable(proxy, upstream, answer, body):
     upstream.answers["/x"] = answer

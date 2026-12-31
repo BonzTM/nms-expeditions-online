@@ -340,7 +340,7 @@ A normal root certificate can stand for every website. This one is limited:
 - The tool does not keep the key of the root certificate after the start. The key is necessary to create more certificates.
 - The tool removes the certificate when you press Enter, press Ctrl+C or close the window.
 
-A crash or a power failure can leave the certificate on the computer. The next start and the uninstall remove it. To remove it yourself, use one of these ways:
+A crash, a power failure, or a Windows shutdown or sign-out while the proxy runs can leave the certificate on the computer. The next start and the uninstall remove it. To remove it yourself, use one of these ways:
 
 - Open a terminal as administrator and run:
 

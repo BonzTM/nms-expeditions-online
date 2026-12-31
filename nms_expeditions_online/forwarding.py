@@ -118,7 +118,8 @@ def _read_response(tls: ssl.SSLSocket, method: str) -> Response:
     with _Answer(tls, method=method) as answer:
         answer.begin()
         codings = values(answer.raw_headers, "transfer-encoding")
-        if codings and [coding.lower() for coding in codings] != ["chunked"]:
+        # "identity" is obsolete and means no coding. 1.1.2 accepted it.
+        if [coding.lower() for coding in codings] not in ([], ["chunked"], ["identity"]):
             raise UpstreamError("the transfer coding is not supported")
         body = answer.read(MAX_BODY_SIZE + 1)
         if len(body) > MAX_BODY_SIZE:

@@ -10,10 +10,10 @@ import threading
 
 import pytest
 
-from nms_expeditions_online import listeners, shutdown, trust_store
+from nms_expeditions_online import app, listeners, shutdown, trust_store
 from nms_expeditions_online.certificates import CA_CERT_NAME
 from nms_expeditions_online.platform_utils import relaunch_parameters
-from nms_expeditions_online.proxy_server import bind_problem
+from nms_expeditions_online.proxy_server import StartError, bind_problem
 from nms_expeditions_online.trust_store import REMOVE_COMMAND, WindowsTrustStore
 
 OURS = b"der " + CA_CERT_NAME.encode() + b" der"
@@ -146,3 +146,21 @@ def test_the_relaunch_keeps_the_user_arguments(argv, frozen, expected):
 def test_the_relaunch_makes_a_relative_path_absolute(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     assert relaunch_parameters(["tool.exe", "x.json"], True) == str(tmp_path / "x.json")
+
+
+@pytest.mark.parametrize(("windows", "seconds"), [(True, 5.0), (False, 0.0)])
+def test_ac17_each_start_on_windows_waits_for_the_port(monkeypatch, windows, seconds):
+    """A new copy of the program also finds the port busy while the game keeps an old connection open."""
+    waits = []
+
+    class BusyProxy:
+        def start(self, *, bind_timeout):
+            waits.append(bind_timeout)
+            raise StartError("busy")
+
+        def stop(self):
+            return None
+
+    monkeypatch.setattr(app, "is_windows", lambda: windows)
+    app.App(make_proxy=lambda _: BusyProxy(), trust_store=trust_store.NoTrustStore())._run_proxy(None)
+    assert waits == [seconds]

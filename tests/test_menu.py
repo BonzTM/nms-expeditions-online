@@ -324,7 +324,12 @@ def test_ac17_a_busy_port_is_named_and_the_next_start_in_the_same_process_works(
 # --- AC-16: every way to stop ---
 
 
-STOPS = {"SIGINT": None, "SIGTERM": 128 + signal.SIGTERM, "SIGHUP": 128 + signal.SIGHUP}
+STOPS = ("SIGINT", "SIGTERM", "SIGHUP")  # names, because Windows has no SIGHUP and still imports this file
+
+
+def stop_code(name):
+    """Return the exit code after this signal. Ctrl+C only stops the proxy, and the menu ends normally."""
+    return 0 if name == "SIGINT" else 128 + getattr(signal, name)
 
 
 @pytest.mark.parametrize("name", STOPS)
@@ -334,11 +339,11 @@ def test_ac16_a_signal_removes_the_certificate_and_closes_the_port(launch, name)
     with socket.create_connection(("127.0.0.1", program.config["crl_port"])):  # a silent client
         program.process.send_signal(getattr(signal, name))
         program.wait_for("Proxy stopped.", 5)
-    if STOPS[name] is None:
+    if name == "SIGINT":
         program.wait_for(PAUSE)
         assert not program.trusted and not program.is_listening()
         program.type("\n4\n")
-    assert program.finish() == (STOPS[name] or 0)
+    assert program.finish() == stop_code(name)
     assert not program.trusted and not program.is_listening()
     assert REMINDER in program.output
 
@@ -351,9 +356,9 @@ def test_ac16_a_signal_during_the_start_leaves_nothing(launch, name):
     program.wait_for("DNS-STARTED")
     program.process.send_signal(getattr(signal, name))
     program.wait_for("Proxy stopped.", 3)
-    if STOPS[name] is None:
+    if name == "SIGINT":
         program.type("\n4\n")
-    assert program.finish() == (STOPS[name] or 0)
+    assert program.finish() == stop_code(name)
     assert not (program.trusted or program.is_listening() or program.is_listening("crl_port"))
 
 

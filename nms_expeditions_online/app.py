@@ -42,7 +42,6 @@ class App:
         self._self_test = self_test
         self._trust_store = trust_store or system_trust_store()
         self._proxy: ProxyServer | None = None
-        self._has_started = False
         self._console_handler: object = None
 
     def run(self) -> None:
@@ -184,8 +183,8 @@ class App:
     def _run_proxy(self, expedition: Expedition) -> None:
         """Run until Enter, Ctrl+C or a signal, and stop the proxy in each case."""
         say("Starting proxy server...\n")
-        bind_timeout = REBIND_TIMEOUT if self._has_started and is_windows() else 0.0
-        self._has_started = True
+        # Windows can keep the port busy while a connection of the last run is open, also for a new process.
+        bind_timeout = REBIND_TIMEOUT if is_windows() else 0.0
         try:
             self._proxy = self._make_proxy(expedition)
             self._proxy.start(bind_timeout=bind_timeout)

@@ -40,7 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - The temporary root certificate is valid only for the four game servers, and its key is not kept after the start
-- The root certificate is removed when you press Enter or Ctrl+C, close the window or end the program with a signal. If the removal fails, the tool shows the command that removes it. Uninstall and the next start remove a certificate that a crash left
+- The root certificate is removed when you press Enter or Ctrl+C, close the window or end the program with a signal. If the removal fails, the tool shows the command that removes it. Uninstall and the next start remove a certificate that a crash or a Windows shutdown left
 - The tool window no longer shows the part of an address after `?`, which can hold private data
 - The proxy ignores DNS answers that do not match its question
 
