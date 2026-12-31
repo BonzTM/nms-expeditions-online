@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +15,7 @@ type RequestHead struct {
 	framing framing
 	request Request
 	parsed  *http.Request
-	source  *bufio.Reader
+	source  *Reader
 	// expects is true when the client waits for a 100 answer before it sends the body.
 	expects bool
 }
@@ -42,7 +41,7 @@ type Request struct {
 //
 // The error is io.EOF when the client closed the connection between two requests. After
 // every error the connection must close, with the answer that ClientStatus names.
-func ReadRequestHead(r *bufio.Reader, serverName string) (*RequestHead, error) {
+func ReadRequestHead(r *Reader, serverName string) (*RequestHead, error) {
 	if err := skipEmptyLines(r); err != nil {
 		return nil, err
 	}
@@ -73,7 +72,7 @@ const maxEmptyLines = 2
 // skipEmptyLines implements the robustness rule of RFC 9112 section 2.2: old clients send
 // a line end after the body of a POST. It drops only complete line ends in front of a
 // request line, so no byte of a request can disappear. They are not part of the kept head.
-func skipEmptyLines(r *bufio.Reader) error {
+func skipEmptyLines(r *Reader) error {
 	for range maxEmptyLines {
 		first, err := r.Peek(1)
 		if err != nil {
@@ -157,9 +156,9 @@ func (h *RequestHead) expectsContinue() bool {
 
 // parse lets net/http read the same head from r, and proves that it consumed the same
 // bytes and understood the same message.
-func (h *RequestHead) parse(r *bufio.Reader, size int) error {
+func (h *RequestHead) parse(r *Reader, size int) error {
 	before := r.Buffered()
-	parsed, err := http.ReadRequest(r)
+	parsed, err := http.ReadRequest(r.Reader)
 	if err != nil {
 		return ErrFraming
 	}

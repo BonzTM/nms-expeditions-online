@@ -28,7 +28,7 @@ func checkHeadBytes(t *testing.T, head []byte) {
 }
 
 // consumed is the number of bytes of raw that the message took.
-func consumed(raw []byte, source *bytes.Reader, r *bufio.Reader) int {
+func consumed(raw []byte, source *bytes.Reader, r *proxy.Reader) int {
 	return len(raw) - source.Len() - r.Buffered()
 }
 

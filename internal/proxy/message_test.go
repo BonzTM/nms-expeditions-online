@@ -1,7 +1,6 @@
 package proxy_test
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -25,7 +24,7 @@ const (
 )
 
 // readRequest reads one complete request. The 100 answers go nowhere.
-func readRequest(r *bufio.Reader) (*proxy.Request, error) {
+func readRequest(r *proxy.Reader) (*proxy.Request, error) {
 	head, err := proxy.ReadRequestHead(r, host)
 	if err != nil {
 		return nil, err

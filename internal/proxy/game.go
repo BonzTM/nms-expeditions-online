@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -148,7 +147,7 @@ func handshakeProblem(conn *namedConn, err error) string {
 
 // serveRequest answers one request. It returns false when the connection must close, which
 // is so after each failure.
-func (g *game) serveRequest(ctx context.Context, conn io.Writer, r *bufio.Reader, host string) bool {
+func (g *game) serveRequest(ctx context.Context, conn io.Writer, r *Reader, host string) bool {
 	request, err := readRequest(conn, r, host)
 	if err != nil {
 		g.fail(ctx, conn, "[WARN] Refused a request", host, err)
@@ -164,7 +163,7 @@ func (g *game) serveRequest(ctx context.Context, conn io.Writer, r *bufio.Reader
 	return send(conn, response) == nil && !request.Close && !response.Close
 }
 
-func readRequest(conn io.Writer, r *bufio.Reader, host string) (*Request, error) {
+func readRequest(conn io.Writer, r *Reader, host string) (*Request, error) {
 	received, err := ReadRequestHead(r, host)
 	if err != nil {
 		return nil, err
