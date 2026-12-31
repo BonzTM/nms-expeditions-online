@@ -1,5 +1,8 @@
 # Tests the code, builds what a player downloads, and uses exactly these files as a player does.
 # The release calls this workflow and publishes the same files.
+#
+# Two programs live side by side until 2.0.0, and every change must prove both: 1.x is Python,
+# and 2.x is Go. The jobs of the Go program start with go-.
 name: ci
 
 on:
@@ -20,17 +23,22 @@ defaults:
   run:
     shell: bash
 
+env:
+  # go.mk builds this version into the Go program. A release compares it with the tag.
+  GO_VERSION_STRING: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+
 jobs:
+  # Together with go-verify, this is `make verify`.
   verify:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: "3.11", gate: verify } # the minimum, and the Python of Debian 12
-          - { os: ubuntu-latest, python: "3.15", gate: verify } # the newest stable version
-          - { os: windows-latest, python: "3.12", gate: verify-python } # the version in the exe, see .python-version
+          - { os: ubuntu-latest, python: "3.11" } # the minimum, and the Python of Debian 12
+          - { os: ubuntu-latest, python: "3.15" } # the newest stable version
+          - { os: windows-latest, python: "3.12" } # the version in the exe, see .python-version
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +47,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: ${{ github.ref_type != 'tag' }}
-      - run: make ${{ matrix.gate }}
+      - run: make verify-python
 
   build-linux:
     runs-on: ubuntu-latest
@@ -150,16 +158,282 @@ jobs:
           path: evidence
           retention-days: 14
 
+  go-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.ref_type != 'tag' }}
+          cache-dependency-path: "**/go.sum"
+      - run: make go-verify
+
+  # These tests use the real port 443, /etc/hosts and DNS servers in private namespaces without a network.
+  go-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.ref_type != 'tag' }}
+          cache-dependency-path: "**/go.sum"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Prepare the tools and allow private namespaces
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends strace uidmap
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          uv python install 3.15
+          echo "PYTHON=$(uv python find --no-project 3.15)" >>"$GITHUB_ENV"
+      - run: make go-integration
+
+  # The tests with the tag machineroot change the root store. Only a runner that is thrown away may do that.
+  go-test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.ref_type != 'tag' }}
+          cache-dependency-path: "**/go.sum"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Download what the tests need before the isolation starts
+        run: |
+          go mod download
+          uv python install 3.15
+          go version
+      - run: >-
+          uv run --no-project --python 3.15
+          python scripts/runtime/isolation_windows.py --disposable-computer --
+          go test -count=1 ./...
+      - name: Test the real root store and SChannel
+        run: |
+          uv run --no-project --python 3.15 \
+            python scripts/runtime/isolation_windows.py --disposable-computer -- \
+            go test -tags machineroot -count=1 -v -run "^TestMachineRoot" ./internal/truststore/ ./internal/session/ \
+            | tee machineroot.txt
+          # A run without tests also ends with 0.
+          test "$(grep -c '^--- PASS: TestMachineRoot' machineroot.txt)" -eq 4
+
+  # Every later job uses exactly these files, and the release publishes them.
+  go-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.ref_type != 'tag' }}
+          cache-dependency-path: "**/go.sum"
+      - run: make go-package
+      - run: make go-artifact-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-release
+          path: |
+            dist/go/nms-expeditions-online-linux.tar.gz
+            dist/go/NMSExpeditionsOnline.exe
+            dist/go/THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+
+  # AC-32: another computer, another folder and no cache give the same bytes.
+  go-rebuild:
+    needs: go-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: a/second/build
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: a/second/build/go.mod
+          cache: false
+      - run: make -C a/second/build go-package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-release
+          path: dist/go
+      - run: a/second/build/scripts/compare-builds.sh dist/go a/second/build/dist/go
+
+  # AC-24: a player unpacks the archive on a system without Python and without a network.
+  go-clean-linux:
+    needs: go-build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12-slim", "debian:13-slim", "ubuntu:24.04", "archlinux:latest"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-release
+          path: dist/go
+      - run: scripts/verify-archive-go.sh dist/go/nms-expeditions-online-linux.tar.gz "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+          EVIDENCE_DIR: evidence
+      - if: failure()
+        run: tail -n 40 evidence/*.txt
+
+  go-runtime-linux:
+    needs: go-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-release
+          path: dist/go
+      - run: scripts/verify-runtime.sh dist/go/nms-expeditions-online-linux.tar.gz
+        env:
+          EVIDENCE_DIR: evidence
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-go-linux
+          path: evidence
+          retention-days: 14
+
+  # AC-30: the published 1.1.3 and the Go program clean up after each other.
+  go-upgrade-linux:
+    needs: go-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-release
+          path: dist/go
+      - run: scripts/fetch-1.1.3.sh dist/1.1.3 nms-expeditions-online-linux.tar.gz
+      - run: >-
+          scripts/verify-upgrade.sh
+          dist/1.1.3/nms-expeditions-online-linux.tar.gz dist/go/nms-expeditions-online-linux.tar.gz
+        env:
+          EVIDENCE_DIR: evidence
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-go-upgrade-linux
+          path: evidence
+          retention-days: 14
+
+  # The same driver as in runtime-windows, with every check.
+  go-runtime-windows:
+    needs: go-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-release
+          path: dist/go
+      - name: Compare the version of the exe
+        run: test "$(dist/go/NMSExpeditionsOnline.exe -version | tr -d '\r')" = "$GO_VERSION_STRING"
+      - run: >-
+          uv run --no-project --python 3.15
+          python scripts/runtime/windows.py dist/go/NMSExpeditionsOnline.exe --disposable-computer
+        env:
+          EVIDENCE_DIR: evidence
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-go-windows
+          path: evidence
+          retention-days: 14
+
+  # AC-26 and AC-30: a start without administrator rights, and 1.1.3 before and after the Go program.
+  go-upgrade-windows:
+    needs: go-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-release
+          path: dist/go
+      - run: scripts/fetch-1.1.3.sh dist/1.1.3 NMSExpeditionsOnline.exe
+      - run: >-
+          uv run --no-project --python 3.15
+          python scripts/runtime/upgrade_windows.py
+          dist/go/NMSExpeditionsOnline.exe dist/1.1.3/NMSExpeditionsOnline.exe --disposable-computer
+        env:
+          EVIDENCE_DIR: evidence
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-go-upgrade-windows
+          path: evidence
+          retention-days: 14
+
   # Branch protection requires only this job. A skipped job counts as a failure here.
   gate:
     if: always()
-    needs: [verify, build-linux, build-windows, clean-linux, runtime-linux, runtime-windows]
+    needs:
+      - verify
+      - build-linux
+      - build-windows
+      - clean-linux
+      - runtime-linux
+      - runtime-windows
+      - go-verify
+      - go-integration
+      - go-test-windows
+      - go-build
+      - go-rebuild
+      - go-clean-linux
+      - go-runtime-linux
+      - go-upgrade-linux
+      - go-runtime-windows
+      - go-upgrade-windows
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require the success of every job
         run: |
           echo "$NEEDS"
-          jq --exit-status 'length == 6 and all(.[]; .result == "success")' <<<"$NEEDS"
+          jq --exit-status 'length == 16 and all(.[]; .result == "success")' <<<"$NEEDS"
         env:
           NEEDS: ${{ toJSON(needs) }}
