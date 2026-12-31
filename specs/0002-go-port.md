@@ -1,8 +1,8 @@
 # 0002. Port to Go and release 2.0.0
 
-- **Status:** draft
+- **Status:** in progress
 - **Owner:** BonzTM
-- **Criteria approved by, on:** open. The decision to port is made: [decision 0001](../decisions/0001-port-to-go.md)
+- **Criteria approved by, on:** the owner delegated the criteria on 2026-12-31. The decision to port is [decision 0001](../decisions/0001-port-to-go.md)
 - **Depends on:** the release of 1.1.3, [spec 0001](0001-release-1-1-3.md). "0001" below means that spec
 
 ## Problem
@@ -27,8 +27,8 @@ AC-1 to AC-19 and AC-21 to AC-23 of 0001 apply to the Go program without a chang
 | AC-29 | an answer to `/Steam` with large integers, `1.10`, `1e2` and escaped names | it is patched | the six season fields have the values of the expedition, and every other byte of the decoded body is unchanged. `/season` returns the text of the file without the BOM and the white space between tokens |
 | AC-30 | a block that 1.1.3 installed, and a CA that a killed 1.1.3 left | the Go program uninstalls or starts | block and CA are gone, and every other line and certificate is still there. The reverse also works: 1.1.3 cleans up after the Go program. The CA part is for Windows only |
 | AC-31 | a Linux system without a CA bundle | the player selects Run | the start stops before it changes anything, and the message names the package `ca-certificates` |
-| AC-32 | the tag `v2.0.0-rc.1` | the release runs | Before anything is public, the driver passes on the built files. GitHub shows a prerelease. `releases/latest` still gives 1.1.x. `gh attestation verify` accepts both files. `-version` prints the version of the tag. A second build of the tag gives equal SHA-256 sums |
-| AC-33 | a published release candidate | the owner plays one session on Windows and one through Proton | the expedition starts, discovery connects, and another player is visible. Only then does `v2.0.0` exist |
+| AC-32 | the tag `2.0.0-rc.1` | the release runs | Before anything is public, the driver passes on the built files. GitHub shows a prerelease. `releases/latest` still gives 1.1.x. `gh attestation verify` accepts both files. `-version` prints the version of the tag. A second build of the tag gives equal SHA-256 sums |
+| AC-33 | a published release candidate | the owner plays one session on Windows and one through Proton | the expedition starts, discovery connects, and another player is visible. Only then does `2.0.0` exist |
 | AC-34 | the release 2.0.0 | someone reads the repository and the releases page | the Python program, its tests, `pyproject.toml`, `requirements.txt`, `uv.lock` and `build.py` are gone. The README names neither pip nor Python. The last 1.1.x release keeps its files, and the release notes give the way back |
 
 ### Proof
@@ -87,7 +87,7 @@ Go 1.27.5. "Shown" means an experiment on Linux on 2026-12-31. The sketches are 
 
 **5. JSON: `encoding/json/jsontext`,** stable in Go 1.27, where `json.RawMessage` is an alias of its `Value`. The decoder gives offsets, and the patch replaces only the value bytes. Shown for AC-29. Python writes `\u00e9` and `1.1`. Go keeps `é` and `1.10`. AC-33 covers this difference.
 
-**6. Layout:** module `github.com/BonzTM/nms-expeditions-online/v2`, because Go requires the suffix for tags from v2.
+**6. Layout:** module `github.com/BonzTM/nms-expeditions-online`. Tags stay as they are, without a `v`: `2.0.0`. Go ignores such tags, so the module path needs no `/v2`. Nobody imports this module, and `go install` is a non-goal.
 
 | Package | Owns |
 |---|---|
@@ -133,9 +133,9 @@ Each slice is one pull request of at most about 400 written lines with its tests
 | 9 | `internal/proxy`: forwarding, interception, listeners | 2, 8 | AC-9 to AC-14 and AC-27 against a fake TLS server |
 | 10 | `internal/session`: start, stop, self-test, CRL server | 4 to 7, 9 | AC-16 to AC-18 and AC-31. A failure at each start step leaves nothing |
 | 11 | `internal/console` and wiring. The Go program is complete | 10 | AC-6, AC-19, the whole driver on Linux, the six planted defects |
-| 12 | Windows proof and packages: `run.sh`, archive, licenses, release for `v2.*` tags. `v1.*` tags still build Python | 11 | AC-21, AC-24, AC-26 and AC-30. The driver on the exe, with console close |
-| 13 | Release notes and a README section for the candidate, then the tag `v2.0.0-rc.1`. The rest of the README still describes 1.1.x, because players download it | 12 | AC-32, then AC-33 |
-| 14 | Branch `release/1.1`, removal of Python, all documents for 2.0.0, then the tag `v2.0.0` | AC-33 | AC-23 and AC-34. The driver on the files of the release before it becomes public |
+| 12 | Windows proof and packages: `run.sh`, archive, licenses, release for `2.*` tags. `1.*` tags still build Python | 11 | AC-21, AC-24, AC-26 and AC-30. The driver on the exe, with console close |
+| 13 | Release notes and a README section for the candidate, then the tag `2.0.0-rc.1`. The rest of the README still describes 1.1.x, because players download it | 12 | AC-32, then AC-33 |
+| 14 | Branch `release/1.1`, removal of Python, all documents for 2.0.0, then the tag `2.0.0` | AC-33 | AC-23 and AC-34. The driver on the files of the release before it becomes public |
 
 **In parallel:** slices 2, 3, 5, 6, 7 and 8 share no file and need only slice 1, which creates all package folders, linter rules and probes. Slice 4 can run beside 9. The rest is in sequence. One owner reviews, so about three at a time is useful. Slices 4, 7, 8, 10 and 12 are high risk and need a reviewer who did not write them.
 

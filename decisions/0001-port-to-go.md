@@ -1,6 +1,6 @@
 # 0001. Port to Go
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-31
 - **Owner:** BonzTM
 
@@ -57,4 +57,4 @@ We port the program to Go as one static binary for each of linux/amd64 and windo
 
 ## Proof and review
 
-The decision is implemented when AC-24 to AC-34 of spec 0002 are met and `go list -m all` names only this module and `golang.org/x/sys`. The status becomes `accepted` in the pull request of the first slice.
+The decision is implemented when AC-24 to AC-34 of spec 0002 are met and `go list -m all` names only this module and `golang.org/x/sys`.
