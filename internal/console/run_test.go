@@ -20,7 +20,7 @@ func TestFailedStart(t *testing.T) {
 		p := launch(t, setup{files: oneFile, installed: true})
 		p.proxy.startFailure = planned("Port 443 is already in use.")
 		p.enter("2")
-		p.expect("Starting proxy server...\n\n\nERROR: Port 443 is already in use.\n\nStopping proxy...\nProxy stopped.\n\n" + reminder)
+		p.expect("Starting proxy server...\n\nLoaded expedition: SeasonId=7\n\nERROR: Port 443 is already in use.\n\nStopping proxy...\nProxy stopped.\n\n" + reminder)
 		if strings.Contains(p.output(), "Proxy is running!") {
 			t.Error("the program says that the proxy runs")
 		}

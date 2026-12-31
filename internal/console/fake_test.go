@@ -233,7 +233,11 @@ func (p *program) closeInput() { _ = p.input.Close() }
 
 // write returns at once, because the program reads only when it asks.
 func (p *program) write(text string) {
-	go func() { _, _ = io.WriteString(p.input, text) }()
+	go func() {
+		if _, err := io.WriteString(p.input, text); err != nil {
+			p.t.Logf("nobody read %d characters: %v", len(text), err)
+		}
+	}()
 	synctest.Wait()
 }
 

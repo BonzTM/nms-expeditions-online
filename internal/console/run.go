@@ -50,7 +50,7 @@ func (m *Menu) makeHostsReadable() {
 // runProxy runs the proxy until Enter, the end of the input or a signal. It stops it in
 // each case, also after a failed start.
 func (m *Menu) runProxy(expedition core.Expedition) {
-	m.out.say("Starting proxy server...\n")
+	m.out.say("Starting proxy server...\n\nLoaded expedition: SeasonId=" + expedition.SeasonID.String())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	why := m.startAndWait(ctx, expedition)

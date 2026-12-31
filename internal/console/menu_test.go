@@ -20,7 +20,7 @@ func TestSession(t *testing.T) {
 		p.enter("")
 		p.expect("Hosts file: INSTALLED")
 		p.enter("2")
-		p.expect("--- Start Proxy ---\n\nStarting proxy server...\n", "\n  Proxy is running!\n  Self-test passed: ", "enjoy your expedition", ready)
+		p.expect("--- Start Proxy ---\n\nStarting proxy server...\n\nLoaded expedition: SeasonId=7\n", "\n  Proxy is running!\n  Self-test passed: ", "enjoy your expedition", ready)
 		if !p.proxy.isRunning() {
 			t.Error("the proxy does not run")
 		}

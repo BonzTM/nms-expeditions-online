@@ -8,8 +8,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +54,9 @@ func newLab(t *testing.T) *lab {
 	made := newCertificates(t)
 	l := &lab{t: t}
 	l.upstream = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"settings":{"seasonData":{"currentSeason":1}}}`)
+		if _, err := io.WriteString(w, `{"settings":{"seasonData":{"currentSeason":1}}}`); err != nil {
+			t.Logf("real server: %v", err)
+		}
 	}))
 	l.upstream.TLS = &tls.Config{Certificates: []tls.Certificate{made.Server}}
 	l.upstream.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -70,14 +74,26 @@ func newLab(t *testing.T) *lab {
 	return l
 }
 
+// freePort returns a port below the range that the system gives to clients, so nobody takes
+// it before the program does.
 func freePort(t *testing.T) uint16 {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		port := uint16(20000 + rand.IntN(12000))
+		listener, err := net.Listen("tcp4", address(port))
+		if err == nil {
+			if err = listener.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return port
+		}
 	}
-	defer listener.Close()
-	return netip.MustParseAddrPort(listener.Addr().String()).Port()
+	t.Fatal("no free port")
+	return 0
+}
+
+func address(port uint16) string {
+	return netip.AddrPortFrom(netip.MustParseAddr(core.RedirectAddress), port).String()
 }
 
 func (l *lab) writeHosts(installed bool) {
@@ -107,7 +123,7 @@ func (l *lab) isTrusted() bool {
 }
 
 func (l *lab) isListening() bool {
-	conn, err := net.DialTimeout("tcp", netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), l.Port).String(), time.Second)
+	conn, err := net.DialTimeout("tcp", address(l.Port), time.Second)
 	if err == nil {
 		_ = conn.Close()
 	}
@@ -139,6 +155,13 @@ func (p *program) Write(text []byte) (int, error) {
 	return len(text), nil
 }
 
+// collect reads until the test closes its side, or the program ends.
+func (p *program) collect(from io.Reader) {
+	if _, err := io.Copy(p, from); err != nil {
+		p.t.Logf("the output ended: %v", err)
+	}
+}
+
 func (p *program) output() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -165,10 +188,14 @@ func (p *program) start() {
 	}
 	go func() {
 		defer close(p.ended)
-		_ = p.command.Wait() // the tests read the state
+		if err := p.command.Wait(); err != nil {
+			p.t.Logf("the program ended: %v", err) // the tests read the state
+		}
 	}()
 	p.t.Cleanup(func() {
-		_ = p.command.Process.Kill()
+		if err := p.command.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			p.t.Error(err)
+		}
 		<-p.ended
 	})
 }
@@ -250,6 +277,7 @@ func (p *program) expectExit(want int) {
 }
 
 func TestSessionInOnePipe(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	l.writeHosts(false)
 	p := l.launch()
@@ -266,6 +294,7 @@ func TestSessionInOnePipe(t *testing.T) {
 
 // AC-9 and AC-10: the client trusts only what the program put into the store.
 func TestTheGameGetsTheExpedition(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	l.launchProxy()
 	if got := l.ask(http.MethodGet, core.HostStatic, "/season"); got != expedition {
@@ -291,7 +320,7 @@ func (l *lab) ask(method, host, path string) string {
 	client := http.Client{Timeout: waitLimit, Transport: &http.Transport{
 		DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: roots},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), l.Port).String())
+			return (&net.Dialer{}).DialContext(ctx, network, address(l.Port))
 		},
 	}}
 	request, err := http.NewRequestWithContext(l.t.Context(), method, "https://"+host+path, http.NoBody)
@@ -313,6 +342,7 @@ func (l *lab) ask(method, host, path string) string {
 // AC-16: a signal removes the certificate and closes the port, while the proxy runs and
 // during its start. SIGQUIT is Ctrl+\, for which Go would write a stack trace.
 func TestSignals(t *testing.T) {
+	t.Parallel()
 	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT} {
 		for _, phase := range []string{"start", "running"} {
 			t.Run(signal.String()+" "+phase, func(t *testing.T) {
@@ -345,6 +375,7 @@ func TestSignals(t *testing.T) {
 }
 
 func TestManySignalsDuringTheRemoval(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	l.RemoveDelay = time.Second
 	p := l.launchProxy()
@@ -363,6 +394,7 @@ func TestManySignalsDuringTheRemoval(t *testing.T) {
 }
 
 func TestClosedInputStopsTheProxy(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	p := l.launchProxy()
 	if err := p.input.Close(); err != nil {
@@ -374,6 +406,7 @@ func TestClosedInputStopsTheProxy(t *testing.T) {
 
 // A closed pipe behind the output sends SIGPIPE, which ends most programs at once.
 func TestClosedOutputKeepsTheCleanup(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	p := l.prepare()
 	reader, writer, err := os.Pipe()
@@ -389,7 +422,7 @@ func TestClosedOutputKeepsTheCleanup(t *testing.T) {
 	copied := make(chan struct{})
 	go func() {
 		defer close(copied)
-		_, _ = io.Copy(p, reader)
+		p.collect(reader)
 	}()
 	p.startProxy()
 	_ = reader.Close()
@@ -400,6 +433,7 @@ func TestClosedOutputKeepsTheCleanup(t *testing.T) {
 }
 
 func TestNohupKeepsTheProxy(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	p := l.launchProxy("nohup")
 	p.signal(syscall.SIGHUP)
@@ -412,6 +446,7 @@ func TestNohupKeepsTheProxy(t *testing.T) {
 }
 
 func TestFailedRemoval(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	p := l.launchProxy()
 	writeFile(t, l.path("removal-fails"), "")
@@ -431,6 +466,7 @@ func TestFailedRemoval(t *testing.T) {
 
 // AC-16: the next start, and an uninstall, remove the certificate of a crash.
 func TestCertificateOfACrash(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	first := l.launchProxy()
 	if err := first.command.Process.Kill(); err != nil {
@@ -459,6 +495,7 @@ func TestCertificateOfACrash(t *testing.T) {
 }
 
 func TestSecondCopy(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	first := l.launchProxy()
 	second := l.launch()
@@ -478,13 +515,16 @@ func TestSecondCopy(t *testing.T) {
 }
 
 func TestSelfTest(t *testing.T) {
+	t.Parallel()
 	t.Run("good", func(t *testing.T) {
+		t.Parallel()
 		p := newLab(t).launchProxy()
 		if out := p.output(); !strings.Contains(out, "enjoy your expedition") || strings.Contains(out, "WARNING") {
 			t.Errorf("output = %q", out)
 		}
 	})
 	t.Run("redirect", func(t *testing.T) {
+		t.Parallel()
 		l := newLab(t)
 		l.WrongRedirects = true
 		out := l.launchProxy().output()
@@ -494,6 +534,7 @@ func TestSelfTest(t *testing.T) {
 		}
 	})
 	t.Run("real servers", func(t *testing.T) {
+		t.Parallel()
 		l := newLab(t)
 		l.upstream.Close()
 		out := l.launchProxy().output()
@@ -506,6 +547,7 @@ func TestSelfTest(t *testing.T) {
 
 // AC-3
 func TestDamagedBlock(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	damaged := strings.Replace(l.hosts(), core.HostsMarkerEnd+"\n", "", 1)
 	writeFile(t, l.path("hosts"), damaged)
@@ -524,8 +566,10 @@ func TestDamagedBlock(t *testing.T) {
 
 // AC-2
 func TestOldModeOfTheHostsFile(t *testing.T) {
+	t.Parallel()
 	for name, answers := range map[string]string{"install": "1\ny\n", "run": "2\n"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			l := newLab(t) // the mode is 0600
 			p := l.launch()
 			p.expect(choice)
@@ -540,6 +584,7 @@ func TestOldModeOfTheHostsFile(t *testing.T) {
 }
 
 func TestArgumentOfAnotherFolder(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	folder := t.TempDir()
 	writeFile(t, filepath.Join(folder, "mine.txt"), `{"SeasonId": 33}`)

@@ -119,6 +119,10 @@ func (a storeAdapter) RemoveLeftovers() ([]string, error) {
 	return commandsOf(a.store.RemoveLeftovers())
 }
 
+func (storeAdapter) RemovalCommand(ca []byte) string {
+	return truststore.ThumbprintOf(ca).RemovalCommand()
+}
+
 // commandsOf returns what the player must run by hand.
 func commandsOf(result truststore.Result, err error) ([]string, error) {
 	commands := make([]string, len(result.Remaining))

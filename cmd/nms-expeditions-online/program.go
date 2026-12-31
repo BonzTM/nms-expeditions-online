@@ -45,7 +45,7 @@ func thisComputer() (computer, error) {
 // runMenu needs root or administrator rights.
 func runMenu(argument string) error {
 	if !isAdministrator() {
-		return errors.New("This program must be run " + asAdministrator + ".") //nolint:revive,staticcheck // the text of 1.1.3 for the player
+		return errors.New("This program must be run " + asAdministrator + ".") //nolint:staticcheck // the text of 1.1.3 for the player
 	}
 	c, err := thisComputer()
 	if err != nil {

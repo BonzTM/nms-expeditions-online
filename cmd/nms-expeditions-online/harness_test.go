@@ -120,6 +120,8 @@ func (s fileStore) RemoveLeftovers() ([]string, error) {
 	return nil, os.Remove(s.path("trusted.der"))
 }
 
+func (fileStore) RemovalCommand([]byte) string { return "certutil -delstore Root 1234" }
+
 const (
 	rootsMode        = "roots"         // the program starts as always
 	rootsControlMode = "roots control" // without ignoreEnvironment

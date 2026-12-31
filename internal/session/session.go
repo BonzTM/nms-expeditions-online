@@ -95,8 +95,8 @@ type Adapters struct {
 }
 
 // Session starts and stops the proxy of one process. Use one Session for the life of the
-// process: it remembers a CA or a server that it could not remove. Several goroutines can use it at the
-// same time.
+// process: it remembers a CA or a server that it could not remove. Several goroutines can
+// use it at the same time.
 type Session struct {
 	adapters Adapters
 	system   System

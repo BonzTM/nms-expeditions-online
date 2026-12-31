@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,13 +12,13 @@ import (
 
 const command = "../../../cmd/nms-expeditions-online"
 
-// build compiles a package and returns the path of the file.
-func build(t *testing.T, dir, system, arch string, flags ...string) string {
+// build compiles the program and returns the path of the file.
+func build(t *testing.T, system, arch string, flags ...string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "program")
 	args := append([]string{"build", "-o", out}, flags...)
 	cmd := exec.CommandContext(t.Context(), "go", append(args, ".")...)
-	cmd.Dir = dir
+	cmd.Dir = command
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+system, "GOARCH="+arch)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
@@ -25,48 +26,53 @@ func build(t *testing.T, dir, system, arch string, flags ...string) string {
 	return out
 }
 
-// copyCommand returns a copy of the program without its tests and without the .syso.
-func copyCommand(t *testing.T) string {
+// withoutResources returns the flag that hides the .syso from a build.
+func withoutResources(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	source, err := os.ReadFile(filepath.Join(command, "main.go"))
+	resources, err := filepath.Abs(filepath.Join(command, "rsrc_windows_amd64.syso"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string]string{"main.go": string(source), "go.mod": "module copy\n\ngo 1.27.5\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if _, err = os.Stat(resources); err != nil {
+		t.Fatal(err)
 	}
-	return dir
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {resources: ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "overlay.json")
+	if err := os.WriteFile(path, overlay, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return "-overlay=" + path
 }
 
 // AC-25
 func TestCheckELF(t *testing.T) {
-	if err := checkELF(build(t, command, "linux", "amd64")); err != nil {
+	if err := checkELF(build(t, "linux", "amd64")); err != nil {
 		t.Errorf("the program is refused: %v", err)
 	}
-	if err := checkELF(build(t, command, "linux", "amd64", "-buildmode=pie")); !errors.Is(err, errDynamic) {
+	if err := checkELF(build(t, "linux", "amd64", "-buildmode=pie")); !errors.Is(err, errDynamic) {
 		t.Errorf("a file with an interpreter: %v", err)
 	}
-	if err := checkELF(build(t, command, "linux", "arm64")); err == nil {
+	if err := checkELF(build(t, "linux", "arm64")); err == nil {
 		t.Error("a file for arm64 is accepted")
 	}
 }
 
 // AC-25 and the manifest of AC-26
 func TestCheckPE(t *testing.T) {
-	good := build(t, command, "windows", "amd64")
+	good := build(t, "windows", "amd64")
 	if err := checkPE(good); err != nil {
 		t.Errorf("the program is refused: %v", err)
 	}
-	if err := checkPE(build(t, copyCommand(t), "windows", "amd64")); !errors.Is(err, errNoManifest) {
+	if err := checkPE(build(t, "windows", "amd64", withoutResources(t))); !errors.Is(err, errNoManifest) {
 		t.Errorf("a file without the .syso: %v", err)
 	}
-	if err := checkPE(build(t, command, "windows", "arm64")); err == nil {
+	if err := checkPE(build(t, "windows", "arm64")); err == nil {
 		t.Error("a file for arm64 is accepted")
 	}
-	if err := checkPE(build(t, command, "windows", "amd64", "-ldflags=-H windowsgui")); err == nil {
+	if err := checkPE(build(t, "windows", "amd64", "-ldflags=-H windowsgui")); err == nil {
 		t.Error("a file without a console is accepted")
 	}
 	for name, change := range map[string][2]string{

@@ -62,29 +62,44 @@ func keyboard() io.Reader {
 	if windows.GetConsoleMode(handle, &mode) != nil {
 		return os.Stdin
 	}
-	return consoleInput{handle}
+	return &consoleInput{handle: handle}
 }
 
 // consoleInput reads a console. os.Stdin cannot do it here: Ctrl+C ends the read without a
 // character, and os.Stdin reports that as the end of the input. The program would then
 // leave instead of going back to the menu.
-type consoleInput struct{ handle windows.Handle }
+type consoleInput struct {
+	handle windows.Handle
+	text   string // read and not yet returned
+}
 
-func (c consoleInput) Read(buffer []byte) (int, error) {
-	// A UTF-16 unit has at most three bytes in UTF-8.
-	units := make([]uint16, max(1, len(buffer)/3))
+func (c *consoleInput) Read(buffer []byte) (int, error) {
+	if c.text == "" {
+		text, err := c.readConsole()
+		if err != nil {
+			return 0, err
+		}
+		c.text = text
+	}
+	count := copy(buffer, c.text)
+	c.text = c.text[count:]
+	return count, nil
+}
+
+func (c *consoleInput) readConsole() (string, error) {
+	var units [1024]uint16
 	for {
 		var count uint32
 		if err := windows.ReadConsole(c.handle, &units[0], uint32(len(units)), &count, nil); err != nil {
-			return 0, err
+			return "", err
 		}
 		if count == 0 {
 			continue // Ctrl+C or Ctrl+Break, and watchSignals has it
 		}
 		if units[0] == 0x1a { // Ctrl+Z at the start of a line
-			return 0, io.EOF
+			return "", io.EOF
 		}
-		return copy(buffer, string(utf16.Decode(units[:count]))), nil
+		return string(utf16.Decode(units[:count])), nil
 	}
 }
 

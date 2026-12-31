@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"io"
 	"os"
 	"strconv"
 	"syscall"
@@ -38,7 +37,6 @@ func (l *lab) launchInTerminal() (p *program, window *os.File) {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	l.t.Cleanup(func() { _ = window.Close() })
 	number := unlock(l.t, window)
 	terminal, err := os.OpenFile("/dev/pts/"+strconv.Itoa(number), os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -49,12 +47,21 @@ func (l *lab) launchInTerminal() (p *program, window *os.File) {
 	p.input = window
 	p.command.Stdin, p.command.Stdout, p.command.Stderr = terminal, terminal, terminal
 	p.command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	collected := make(chan struct{})
+	go func() {
+		defer close(collected)
+		p.collect(window)
+	}()
+	l.t.Cleanup(func() {
+		_ = window.Close()
+		<-collected
+	})
 	p.start()
-	go func() { _, _ = io.Copy(p, window) }()
 	return p, window
 }
 
 func TestCtrlCInATerminal(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	p, _ := l.launchInTerminal()
 	p.expect("\x1b[2J\x1b[H")
@@ -70,6 +77,7 @@ func TestCtrlCInATerminal(t *testing.T) {
 }
 
 func TestClosedTerminal(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	p, window := l.launchInTerminal()
 	p.startProxy()
