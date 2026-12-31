@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [1.1.3] - 2026-12-31
 
 ### Added
@@ -33,14 +35,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Uninstall no longer deletes your own hosts entries when a marker line is damaged. The tool changes nothing and names the problem
 - Uninstall checks the result, and reports an error if a redirect remains
 - A locked, read-only or missing hosts file gives a message, not a crash
-- The game gets your expedition also when the real server is down, slow or returns an error
+- The proxy answers `/season` with your expedition also when the real server is down, slow or returns an error. The login still needs the real server
 - The proxy handles compressed login answers, requests that arrive together, and answers without a length
 - A failed start leaves nothing behind, and the next start works without a restart of the tool
 
 ### Security
 
 - The temporary root certificate is valid only for the four game servers, and its key is not kept after the start
-- The root certificate is removed when you press Enter or Ctrl+C, close the window or end the program with a signal. If the removal fails, the tool shows the command that removes it. Uninstall and the next start remove a certificate that a crash or a Windows shutdown left
+- The root certificate is removed when you press Enter or Ctrl+C, close the window or end the program with a signal. If the removal fails, the tool shows the command that removes it. An uninstall and the next run of the proxy remove a certificate that a crash or a Windows shutdown left
 - The tool window no longer shows the part of an address after `?`, which can hold private data
 - The proxy ignores DNS answers that do not match its question
 
