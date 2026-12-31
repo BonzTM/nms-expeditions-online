@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from types import FrameType
 
 # https://learn.microsoft.com/windows/console/handlerroutine
+# Only services receive the logoff and shutdown events. Windows ends this program without a message then, and the
+# next start removes the certificate. They are handled in case a system does send them.
 CTRL_CLOSE_EVENT = 2
 CTRL_LOGOFF_EVENT = 5
 CTRL_SHUTDOWN_EVENT = 6

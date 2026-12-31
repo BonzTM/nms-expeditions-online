@@ -269,6 +269,15 @@ def test_ac7_without_a_usable_file_nothing_starts(launch):
     assert not program.is_listening() and not program.trusted
 
 
+def test_ac7_the_menu_shows_at_most_five_refused_files(launch):
+    for number in range(8):
+        (launch.state / "app" / f"bad{number}.json").write_text("{}")
+    program = launch()
+    program.wait_for("Choice: ")
+    assert program.output.count("Not used:") == 5
+    assert "and 3 more" in program.output
+
+
 # --- AC-8 and AC-17: a failed start ---
 
 
@@ -284,6 +293,16 @@ def test_ac8_ac17_without_dns_the_start_stops_and_changes_nothing(launch):
     assert "Proxy is running!" not in program.output
     assert not (program.trusted or program.is_listening() or program.is_listening("crl_port"))
     assert (launch.state / "hosts").read_bytes() == installed
+
+
+def test_ac17_an_error_of_the_system_shows_no_traceback(launch):
+    program = launch(construction_fails=True)
+    program.wait_for("Choice: ")
+    program.type("2\n")
+    program.wait_for("No space left on device")
+    program.wait_for(PAUSE)
+    program.type("\n4\n")
+    assert program.finish() == 0
 
 
 def test_ac17_a_busy_port_is_named_and_the_next_start_in_the_same_process_works(launch):

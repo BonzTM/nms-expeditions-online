@@ -3,6 +3,7 @@
 import os
 
 from nms_expeditions_online.console import say
+from nms_expeditions_online.platform_utils import enable_escape_sequences
 from nms_expeditions_online.shutdown import StopSignals, interruptible_read
 
 
@@ -37,12 +38,10 @@ class Prompts:
 
 
 def clear_screen() -> None:
-    """Clear a real console. A pipe gets no control characters."""
+    """Clear a real console without a shell. A pipe gets no control characters."""
     try:
         is_console = os.isatty(1)
     except OSError:
         return
-    if is_console and os.name == "nt":
-        os.system("cls")
-    elif is_console:
-        say("\033[2J\033[H")
+    if is_console:
+        say("\033[2J\033[H" if enable_escape_sequences() else "\n" * 30)

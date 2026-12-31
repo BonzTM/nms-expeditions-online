@@ -73,6 +73,23 @@ def require_admin() -> None:
     sys.exit(0)
 
 
+def enable_escape_sequences() -> bool:
+    """Make the console understand ANSI escape sequences. Windows needs a mode for it, other terminals do not."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        std_output_handle, virtual_terminal_processing = -11, 0x0004
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetStdHandle.restype = wintypes.HANDLE
+        output = wintypes.HANDLE(kernel32.GetStdHandle(std_output_handle))
+        mode = wintypes.DWORD()
+        if not kernel32.GetConsoleMode(output, ctypes.byref(mode)):
+            return False
+        return bool(kernel32.SetConsoleMode(output, mode.value | virtual_terminal_processing))
+    return True
+
+
 def get_app_dir() -> str:
     """Get the directory where the exe (or script) lives."""
     if getattr(sys, "frozen", False):

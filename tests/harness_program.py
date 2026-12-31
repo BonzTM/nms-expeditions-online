@@ -53,6 +53,8 @@ def main():
         return dict.fromkeys(NMS_HOSTNAMES, "127.0.0.1")
 
     def make_proxy(expedition):
+        if config.get("construction_fails"):
+            raise OSError(28, "No space left on device")
         return ProxyServer(
             expedition,
             port=config["port"],

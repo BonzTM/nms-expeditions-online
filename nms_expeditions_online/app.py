@@ -8,7 +8,7 @@ from pathlib import Path
 from nms_expeditions_online import hosts
 from nms_expeditions_online.console import clean, say
 from nms_expeditions_online.expedition import Expedition, Scan
-from nms_expeditions_online.platform_utils import get_app_dir, require_admin
+from nms_expeditions_online.platform_utils import get_app_dir, is_windows, require_admin
 from nms_expeditions_online.prompts import Prompts, clear_screen
 from nms_expeditions_online.proxy_server import ProxyServer, StartError
 from nms_expeditions_online.selection import ExpeditionPicker
@@ -17,6 +17,9 @@ from nms_expeditions_online.shutdown import StopSignals, watch_console
 from nms_expeditions_online.trust_store import TrustStore, system_trust_store
 
 LINE = "=" * 50
+MAX_REFUSED = 5
+# How long a later start waits for the port of the run before.
+REBIND_TIMEOUT = 5.0
 
 
 class App:
@@ -39,6 +42,7 @@ class App:
         self._self_test = self_test
         self._trust_store = trust_store or system_trust_store()
         self._proxy: ProxyServer | None = None
+        self._has_started = False
         self._console_handler: object = None
 
     def run(self) -> None:
@@ -88,8 +92,10 @@ class App:
         say()
 
     def _print_refused(self, found: Scan) -> None:
-        for path, reason in found.refused:
+        for path, reason in found.refused[:MAX_REFUSED]:
             say(f"  Not used:    {clean(path.name)}: {clean(reason)}")
+        if len(found.refused) > MAX_REFUSED:
+            say(f"  ... and {len(found.refused) - MAX_REFUSED} more")
 
     def _find_expedition(self) -> Expedition | None:
         """Return the expedition, or explain what is missing."""
@@ -178,14 +184,16 @@ class App:
     def _run_proxy(self, expedition: Expedition) -> None:
         """Run until Enter, Ctrl+C or a signal, and stop the proxy in each case."""
         say("Starting proxy server...\n")
-        self._proxy = self._make_proxy(expedition)
+        bind_timeout = REBIND_TIMEOUT if self._has_started and is_windows() else 0.0
+        self._has_started = True
         try:
-            self._proxy.start()
+            self._proxy = self._make_proxy(expedition)
+            self._proxy.start(bind_timeout=bind_timeout)
             self._report(self._self_test(self._proxy))
             say("\nPress Enter to stop the proxy...\n")
             self._prompts.wait_for_enter()
             self._signals.hold()
-        except StartError as error:
+        except (StartError, OSError) as error:
             say(f"\nERROR: {error}\n")
         except KeyboardInterrupt:
             say()
