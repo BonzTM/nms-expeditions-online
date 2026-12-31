@@ -28,7 +28,7 @@ env:
   GO_VERSION_STRING: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
 
 jobs:
-  # Together with go-verify, this is `make verify`.
+  # Together with the jobs of the Go gate, this is `make verify`.
   verify:
     strategy:
       fail-fast: false
@@ -158,9 +158,14 @@ jobs:
           path: evidence
           retention-days: 14
 
-  go-verify:
+  # The jobs go-static, go-test, go-build and go-rebuild together are `make go-verify`.
+  #
+  # The first job that ends saves the cache of Go under a name from cache-dependency-path. Each
+  # job that needs a cache has its own name. A shared one would keep only the part of the
+  # fastest job, and go-static would compile its tools again in each run.
+  go-static:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,8 +174,22 @@ jobs:
         with:
           go-version-file: go.mod
           cache: ${{ github.ref_type != 'tag' }}
-          cache-dependency-path: "**/go.sum"
-      - run: make go-verify
+          cache-dependency-path: tools/go.sum
+      - run: make release-test go-static
+
+  go-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.ref_type != 'tag' }}
+          cache-dependency-path: go.sum
+      - run: make go-test go-race
 
   # These tests use the real port 443, /etc/hosts and DNS servers in private namespaces without a network.
   go-integration:
@@ -184,7 +203,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: ${{ github.ref_type != 'tag' }}
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            go.sum
+            go.mod
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
@@ -210,7 +231,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: ${{ github.ref_type != 'tag' }}
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: go.sum
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
@@ -243,8 +264,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: ${{ github.ref_type != 'tag' }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
       - run: make go-package
       - run: make go-artifact-check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -323,7 +343,7 @@ jobs:
           path: evidence
           retention-days: 14
 
-  # AC-30: the published 1.1.3 and the Go program clean up after each other.
+  # AC-30: the published 1.1.3 and the Go program clean up after each other. AC-31: a system without a CA bundle.
   go-upgrade-linux:
     needs: go-build
     runs-on: ubuntu-latest
@@ -342,6 +362,10 @@ jobs:
           dist/1.1.3/nms-expeditions-online-linux.tar.gz dist/go/nms-expeditions-online-linux.tar.gz
         env:
           EVIDENCE_DIR: evidence
+      # AC-31. It is here because this job already builds the image with the fake servers.
+      - run: scripts/verify-no-bundle.sh dist/go/nms-expeditions-online-linux.tar.gz
+        env:
+          EVIDENCE_DIR: evidence/no-bundle
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -419,7 +443,8 @@ jobs:
       - clean-linux
       - runtime-linux
       - runtime-windows
-      - go-verify
+      - go-static
+      - go-test
       - go-integration
       - go-test-windows
       - go-build
@@ -435,6 +460,6 @@ jobs:
       - name: Require the success of every job
         run: |
           echo "$NEEDS"
-          jq --exit-status 'length == 16 and all(.[]; .result == "success")' <<<"$NEEDS"
+          jq --exit-status 'length == 17 and all(.[]; .result == "success")' <<<"$NEEDS"
         env:
           NEEDS: ${{ toJSON(needs) }}

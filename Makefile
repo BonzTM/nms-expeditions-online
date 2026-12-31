@@ -8,7 +8,7 @@ PIP_AUDIT_VERSION := 2.10.1
 EXPORT := uv export --frozen --quiet --no-emit-project
 
 .PHONY: help lock lock-check requirements-check sync format format-check lint test audit verify \
-	verify-python package-linux build verify-runtime
+	verify-python release-test package-linux build verify-runtime
 
 include go.mk
 
@@ -48,7 +48,10 @@ audit: ## Fail when a locked package, also a build tool, has a known advisory.
 verify-python: lock-check requirements-check sync format-check lint test audit ## Run the gate of the Python program.
 	@echo "verify-python: OK"
 
-verify: verify-python go-verify ## Run the full gate.
+release-test: ## Test the scripts that decide about a release.
+	scripts/test-release.sh
+
+verify: verify-python release-test go-verify ## Run the full gate.
 	@echo "verify: OK"
 
 package-linux: ## Build the Linux archive.

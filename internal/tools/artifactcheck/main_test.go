@@ -1,3 +1,7 @@
+//go:build linux
+
+// The program checks files and runs only on Linux, so its tests need no second system.
+
 package main
 
 import (

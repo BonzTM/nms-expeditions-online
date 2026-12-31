@@ -10,7 +10,8 @@ set -euo pipefail
 tag="${1:?usage: scripts/check-release.sh <tag>}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-changelog="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | grep -vx Unreleased | sed -n 1p)"
+# The newest heading of the same program, because 1.x and 2.x are released side by side.
+changelog="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | grep -E "^${tag%%.*}\." | sed -n 1p || true)"
 unreleased="$(awk '/^## /{inside = /^## \[Unreleased\]/; next} inside && NF' CHANGELOG.md)"
 notes="docs/release-notes/$tag.md"
 
@@ -32,7 +33,7 @@ else
     echo "The tag '$tag' is not 1.x.y, 2.x.y or 2.x.y-rc.z." >&2
     exit 1
 fi
-require_equal "the newest heading of CHANGELOG.md" "$changelog"
+require_equal "the newest heading of this program in CHANGELOG.md" "$changelog"
 if [ -n "$unreleased" ]; then
     echo "CHANGELOG.md still has entries under [Unreleased]." >&2
     failed=1

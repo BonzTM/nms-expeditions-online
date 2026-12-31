@@ -34,7 +34,7 @@ go-%: export GOAMD64 := v1
 
 .PHONY: go-tidy go-tidy-check go-fmt go-fmt-check go-gen go-gen-check go-lint go-boundary-check \
 	go-vet go-test go-race go-integration go-vuln go-build go-package go-artifact-check go-reproducible-check \
-	go-verify go-verify-runtime
+	go-static go-verify go-verify-runtime
 
 go-tidy: ## Update both go.mod files.
 	go mod tidy
@@ -85,8 +85,9 @@ go-vet: ## Run go vet for Linux and for Windows.
 go-test: ## Run the Go tests.
 	go test ./...
 
+# The tests of the tools only start builds one after the other, so there is no race to find.
 go-race: ## Run the Go tests with the race detector.
-	go test -race ./...
+	go test -race $$(go list ./... | grep -v /internal/tools/)
 
 # These tests use private namespaces and tools of the system, so they are not in the gate.
 # A build with cgo could ask the resolver of the computer. The released files have no cgo.
@@ -130,7 +131,11 @@ go-reproducible-check: ## Fail if a copy of the source in another folder gives o
 		GO_RELEASE_FLAGS='-a $(GO_RELEASE_FLAGS)' >/dev/null
 	@for file in $(GO_LINUX) $(GO_WINDOWS); do cmp "$(GO_CHECK)/source/$$file" "$$file"; sha256sum "$$file"; done
 
-go-verify: go-tidy-check go-fmt-check go-gen-check go-lint go-boundary-check go-vet go-test go-race go-vuln ## Run the full gate of the Go program.
+go-static: go-tidy-check go-fmt-check go-gen-check go-lint go-boundary-check go-vet go-vuln ## Run the checks of the Go gate that start no test.
+	@echo "go-static: OK"
+
+# CI runs the parts of this gate in separate jobs. go-build and go-rebuild have the last three.
+go-verify: go-static go-test go-race ## Run the full gate of the Go program.
 	@$(MAKE) --no-print-directory -f $(GO_MK) go-build
 	@$(MAKE) --no-print-directory -f $(GO_MK) go-artifact-check
 	@$(MAKE) --no-print-directory -f $(GO_MK) go-reproducible-check
