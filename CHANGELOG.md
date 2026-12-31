@@ -1,8 +1,50 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.1.3] - 2026-12-31
+
+### Added
+
+- The expedition file can have any name that ends in `.json`, in capital or small letters. This includes `SEASON_DATA_CACHE_S22.JSON`, the current name on the download site. 1.1.2 did not find this file on Linux
+- The path of the expedition file can be the first argument of the program
+- The self-test checks that the proxy returns your expedition. A problem with the real servers is a separate warning
+- After a stop and on exit, the tool says that the redirects remain and that the game stays offline until the next run or uninstall
+- Each release file has a provenance attestation. `gh attestation verify` checks it
+
+### Changed
+
+- With several expedition files, the tool asks once per session, not each time it shows the menu
+- `run.sh` installs the Python package into a private `.venv` folder. It works on Debian and Ubuntu, where the old way failed. A missing `venv` module or an old Python gives the exact next step
+- The start stops with a clear message when no DNS server answers. It asks 8.8.8.8 and then 1.1.1.1. The old fixed server addresses no longer worked and are gone
+- A file that is not JSON, or has no whole number `SeasonId`, is refused with the reason
+- The README has new steps for Windows, Linux and Steam Deck. The warnings come before the steps
+
+### Removed
+
+- Support for Python 3.10. Version 3.11 or newer is necessary to run from source or with `run.sh`
+- The `pip install .` instructions for Linux. Use `./run.sh`
+
+### Fixed
+
+- Install and uninstall keep the permissions, the owner and all other lines of the hosts file. On Linux, 1.1.1 and 1.1.2 made `/etc/hosts` readable only for root. Install, run and uninstall repair this
+- Uninstall no longer deletes your own hosts entries when a marker line is damaged. The tool changes nothing and names the problem
+- Uninstall checks the result, and reports an error if a redirect remains
+- A locked, read-only or missing hosts file gives a message, not a crash
+- The game gets your expedition also when the real server is down, slow or returns an error
+- The proxy handles compressed login answers, requests that arrive together, and answers without a length
+- A failed start leaves nothing behind, and the next start works without a restart of the tool
+
+### Security
+
+- The temporary root certificate is valid only for the four game servers, and its key is not kept after the start
+- The root certificate is removed when you press Enter or Ctrl+C, close the window or end the program with a signal. If the removal fails, the tool shows the command that removes it. Uninstall and the next start remove a certificate that a crash left
+- The tool window no longer shows the part of an address after `?`, which can hold private data
+- The proxy ignores DNS answers that do not match its question
 
 ## [1.1.2] - 2026-12-30
 
@@ -23,6 +65,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Security transparency section in the README for Windows users (unsigned exe, CA certificate, hosts file, administrator rights, antivirus)
+- Disclaimer and table of contents in the README
+- Architecture diagrams
 - Test suite with 30 tests covering DNS resolution, hosts file management, proxy HTTP parsing, and response modification
 - CI workflow (GitHub Actions) running pytest and ruff on Python 3.10/3.11/3.12
 - `CONTRIBUTING.md` with development setup and PR guidelines
@@ -43,6 +88,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Certificate validity set to 48 hours for the CA, the server certificate and the CRL. In 1.1.0, the CA was valid for 24 hours and the server certificate for 365 days
 - Pinned `cryptography` dependency to `>=42,<45` (was unpinned)
 - Added type hints to all functions missing return annotations
 - Fixed lint issues (semicolons, line length, ambiguous variable names, unused imports, unsorted imports)
@@ -56,17 +102,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Windows CA certificate installation into Trusted Root store via `certutil` for SChannel compatibility
 - Self-test/verification on startup to confirm DNS redirects and TLS handshake
-- Architecture diagrams (dark mode)
-- Security transparency section in README for Windows users (unsigned exe, CA cert, hosts file, admin privileges, antivirus)
-- Disclaimer section in README
-- Table of contents in README
 
 ### Changed
 
 - License changed from MIT to AGPL-3.0
-- Certificate validity set to 48 hours (CA, server cert, and CRL) to support overnight proxy sessions
 
-## [1.0.0] - 2025-03-15
+## [1.0.0] - 2026-03-14
 
 ### Added
 
@@ -80,3 +121,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Full multiplayer support (Steam P2P networking is unaffected)
 - GitHub Actions release workflow (Windows `.exe` via PyInstaller, Linux tarball)
 - `run.sh` convenience script for Linux with dependency auto-install
+
+[Unreleased]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.3...HEAD
+[1.1.3]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.2...1.1.3
+[1.1.2]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.1...1.1.2
+[1.1.1]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.0...1.1.1
+[1.1.0]: https://github.com/BonzTM/nms-expeditions-online/compare/1.0.0...1.1.0
+[1.0.0]: https://github.com/BonzTM/nms-expeditions-online/releases/tag/1.0.0
