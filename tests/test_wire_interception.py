@@ -147,3 +147,11 @@ def test_ac10_login_request_is_not_changed(proxy, upstream):
     sent = request("POST", "/Steam", AUTH, "Accept-Encoding: gzip, br", "Content-Length: 2", body=b"{}")
     ask(proxy, AUTH, sent, "POST")
     assert upstream.requests == [sent]
+
+
+def test_ac14_the_warning_does_not_show_a_header_value(proxy, upstream, capsys):
+    upstream.answers["/Steam"] = reply(LOGIN, "Content-Encoding: private-marker")
+    ask(proxy, AUTH, request("POST", "/Steam", AUTH, "Content-Length: 0"), "POST")
+    output = capsys.readouterr().out
+    assert "content encoding is not supported" in output  # the control: the warning is there
+    assert "private-marker" not in output

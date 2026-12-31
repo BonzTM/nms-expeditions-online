@@ -472,6 +472,16 @@ def test_ac16_uninstall_and_the_next_start_remove_a_certificate_that_a_crash_lef
     assert not second.trusted
 
 
+def test_ac16_an_installation_keeps_the_certificate_of_another_running_copy(launch):
+    first = launch()
+    first.start_proxy()
+    second = launch()
+    second.wait_for("Choice: ")
+    second.type("1\ny\n")
+    second.wait_for("Already installed.")
+    assert first.trusted and first.is_listening()
+
+
 # --- AC-18: the self-test ---
 
 

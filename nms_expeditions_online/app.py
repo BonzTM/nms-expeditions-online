@@ -137,7 +137,7 @@ class App:
             self._uninstall_redirects()
         else:
             # This also names a damaged block that has no redirect left.
-            self._change_hosts(hosts.uninstall, "Not currently installed.")
+            self._change_hosts(hosts.uninstall, "Not currently installed.", removes_certificate=True)
         self._prompts.pause()
 
     def _uninstall_redirects(self) -> None:
@@ -151,13 +151,19 @@ class App:
         if answer is None or answer.lower() != "uninstall":
             say("\nUninstall cancelled.\n")
             return
-        self._change_hosts(hosts.uninstall, "Hosts file restored successfully.")
+        self._change_hosts(hosts.uninstall, "Hosts file restored successfully.", removes_certificate=True)
 
-    def _change_hosts(self, change: Callable[[], str | None], success: str) -> None:
-        """Change the hosts file without an interruption, and remove a certificate that a crash left."""
+    def _change_hosts(
+        self, change: Callable[[], str | None], success: str, *, removes_certificate: bool = False
+    ) -> None:
+        """Change the hosts file without an interruption.
+
+        The uninstallation also removes a certificate that a crash left. The installation does not, because another
+        copy of this program can run and use its certificate.
+        """
         self._signals.hold()
         problem = change()
-        certificate_problem = self._trust_store.remove()
+        certificate_problem = self._trust_store.remove() if removes_certificate else None
         say(f"\nERROR: {problem}\n" if problem else f"\n{success}\n")
         if certificate_problem:
             say(f"ERROR: {certificate_problem}\n")

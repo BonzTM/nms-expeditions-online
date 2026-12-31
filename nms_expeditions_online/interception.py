@@ -52,7 +52,7 @@ def decode_content(body: bytes, encoding: str) -> bytes:
             return _inflate(body, zlib.MAX_WBITS if has_zlib_header else -zlib.MAX_WBITS)
     except zlib.error as error:
         raise PatchError(f"the compressed answer is damaged ({error})") from error
-    raise PatchError(f"the content encoding {name} is not supported")
+    raise PatchError("its content encoding is not supported")  # no header value on the console
 
 
 def patch_login(body: bytes, expedition: Expedition) -> tuple[bytes, object]:
