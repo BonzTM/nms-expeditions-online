@@ -1,36 +1,43 @@
 # Security Policy
 
-## What This Tool Does
+The [Security section of the README](README.md#security) explains what this tool sees and changes on a computer.
 
-This tool uses techniques that security software may flag. This is by design — please read the [Security Transparency](README.md#security-transparency-windows) section in the README for a full explanation of:
+## Supported Versions
 
-- Why the `.exe` is unsigned and triggers SmartScreen warnings
-- Why a CA certificate is installed in the Windows trust store (and why the risk is minimal)
-- Why the hosts file is modified to redirect NMS API traffic
-- Why administrator/root privileges are required
+Only the [newest release](https://github.com/BonzTM/nms-expeditions-online/releases/latest) gets security fixes. Update before you report a problem.
 
-## Reporting a Vulnerability
+## Report a Vulnerability
 
-If you discover a security vulnerability in this tool, please report it responsibly:
+**Do not open a public issue for a security problem.**
 
-1. **Do not** open a public GitHub issue
-2. Email the maintainer directly or use [GitHub's private vulnerability reporting](https://github.com/BonzTM/nms-expeditions-online/security/advisories/new)
-3. Include a description of the vulnerability and steps to reproduce it
-4. Allow reasonable time for a fix before public disclosure
+1. Open a [private vulnerability report](https://github.com/BonzTM/nms-expeditions-online/security/advisories/new) on GitHub. You need a GitHub account.
+2. Name the version of the tool and your operating system.
+3. Describe the problem, its effect, and the steps that show it.
+4. Remove private data from logs, for example names, tokens and IP addresses.
 
-## Scope
+Please wait with a public description until a fix is released. One person maintains this project in their free time, so there is no guaranteed response time.
 
-The following are considered security concerns for this project:
+## In Scope
 
-- CA private key being written to disk or persisted beyond a session
-- Certificate validity windows that are unnecessarily long
-- Hosts file entries not being properly cleaned up
-- Traffic from non-NMS applications being intercepted or modified
-- Privilege escalation beyond what is documented
+- The key of the root certificate is kept after the start, or is written to disk
+- The root certificate is valid for a name other than the four game servers, or for more than 48 hours
+- The root certificate stays in the Windows Root store after a normal stop, or after the next run of the proxy or uninstall that follows a crash
+- The proxy accepts connections from another computer
+- The proxy connects to a game server without a valid certificate
+- The proxy intercepts traffic for a host other than the four game servers
+- Private data from the game traffic is stored, or appears in the tool window
+- Install or uninstall changes other lines, the permissions or the owner of the hosts file
+- A normal user or program can use the tool to get administrator or root rights
+- A release file does not match its attestation
 
-The following are **not** security concerns (they are intentional design decisions):
+## Not in Scope
 
-- The tool installs a temporary CA certificate (documented, auto-removed, 48-hour expiry)
-- The tool modifies the hosts file (documented, reversible)
-- The tool requires administrator/root privileges (documented, necessary for hosts file and port 443)
-- Antivirus software flagging the tool (expected behavior, documented)
+These are documented parts of the design:
+
+- The tool adds a temporary root certificate on Windows
+- The tool changes the hosts file, and the redirects stay until the uninstall
+- The tool needs administrator or root rights
+- The proxy decrypts the traffic of the game on the user's own computer
+- The `.exe` is not signed, and SmartScreen or an antivirus program warns about it
+
+For problems in No Man's Sky or on its servers, contact Hello Games.
