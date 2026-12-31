@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +51,7 @@ func (a *attempt) start(ctx context.Context) *Error {
 		a.portDeadline = a.portDeadline.Add(portWait)
 	}
 	for _, step := range []func(context.Context) *Error{
-		a.openGamePort, a.openRevocationPort, a.removeLeftovers, a.findServers, a.loadRoots,
+		a.openGamePort, a.openRevocationPort, a.warnOfLeftovers, a.findServers, a.loadRoots,
 		a.makeCertificates, a.serveGame, a.serveRevocation, a.trust,
 	} {
 		if err := ctx.Err(); err != nil {
@@ -97,6 +98,17 @@ func (a *attempt) open(ctx context.Context, port uint16) (net.Listener, *Error) 
 		case <-time.After(portPause):
 		}
 	}
+}
+
+// warnOfLeftovers does not stop the start. A CA that the program cannot remove would
+// otherwise stop every later start too.
+func (a *attempt) warnOfLeftovers(ctx context.Context) *Error {
+	if err := a.removeLeftovers(ctx); err != nil {
+		for line := range strings.Lines("WARNING: " + err.Message()) {
+			a.adapters.Console.Log(strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return nil
 }
 
 func (a *attempt) removeLeftovers(context.Context) *Error {

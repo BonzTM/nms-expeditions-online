@@ -49,12 +49,15 @@ func TestNoRevocationListOutsideWindows(t *testing.T) {
 // AC-17: a failed start leaves nothing, and the next start works.
 func TestFailureAtEachStep(t *testing.T) {
 	problems := map[string]session.Problem{
-		stepListen: session.ProblemPort, stepListenCRL: session.ProblemPort, stepLeftovers: session.ProblemLeftover,
+		stepListen: session.ProblemPort, stepListenCRL: session.ProblemPort,
 		stepLookup: session.ProblemAddresses, stepRoots: session.ProblemNoRoots,
 		stepCertify: session.ProblemCertificates, stepGame: session.ProblemServers,
 		stepRevocation: session.ProblemServers, stepAdd: session.ProblemTrust,
 	}
 	for i, step := range startSteps() {
+		if step == stepLeftovers {
+			continue // it only warns, see TestLeftoverThatStays
+		}
 		t.Run(step, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c := newComputer()
@@ -82,6 +85,53 @@ func TestFailureAtEachStep(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A CA that nobody can remove must not end the use of the program. The player gets the
+// command, and the start continues. The next start tries again.
+func TestLeftoverThatStays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newComputer()
+		s := c.session(true)
+		c.plan(stepLeftovers, errPlanned)
+		mustStart(t, s)
+		if got := c.takeEvents(); !slices.Equal(got, startSteps()) {
+			t.Errorf("steps = %q", got)
+		}
+		text := c.console.all()
+		if !strings.Contains(text, "WARNING: ") || !strings.Contains(text, "\n  "+manualCommand+"leftover") ||
+			!strings.Contains(text, errPlanned.Error()) {
+			t.Errorf("console = %q", text)
+		}
+		mustStop(t, s)
+		if got := c.trusted(); !slices.Equal(got, []string{"CA of a crash"}) {
+			t.Errorf("CAs = %q, want only the one that nobody can remove", got)
+		}
+		c.plan(stepLeftovers, nil)
+		warned := c.console.all()
+		mustStart(t, s)
+		mustStop(t, s)
+		c.requireClean(t)
+		if text := strings.TrimPrefix(c.console.all(), warned); strings.Contains(text, "WARNING") {
+			t.Errorf("console of a start without a leftover = %q", text)
+		}
+	})
+}
+
+// This CA is from a run of the same process, so its next Stop still removes it.
+func TestOwnLeftoverIsNotForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newComputer()
+		s := c.session(true)
+		mustStart(t, s)
+		c.plan(stepRemove, errPlanned)
+		requireProblem(t, s.Stop(), session.ProblemRemoval)
+		c.plan(stepLeftovers, errPlanned)
+		mustStart(t, s)
+		c.plan(stepRemove, nil)
+		mustStop(t, s)
+		c.requireClean(t)
+	})
 }
 
 // stopFromMany calls Stop from several goroutines, and wants the same result for all.

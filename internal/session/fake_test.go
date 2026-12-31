@@ -59,6 +59,7 @@ type computer struct {
 	store   map[string]bool
 	servers map[string]bool
 	runs    int
+	console *lines
 }
 
 // newComputer has a CA of a crash in the store.
@@ -66,12 +67,13 @@ func newComputer() *computer {
 	return &computer{
 		fail: map[string]error{}, block: map[string]chan struct{}{}, slow: map[string]time.Duration{},
 		ports: map[uint16]bool{}, store: map[string]bool{"CA of a crash": true}, servers: map[string]bool{},
+		console: &lines{},
 	}
 }
 
 func (c *computer) session(windows bool) *session.Session {
 	return session.New(session.Adapters{
-		Resolver: c, TrustStore: fakeStore{c}, Certificates: c.certify, Proxy: fakeProxy{c}, Console: silent{},
+		Resolver: c, TrustStore: fakeStore{c}, Certificates: c.certify, Proxy: fakeProxy{c}, Console: c.console,
 	}, session.System{Windows: windows, Listen: c.listen, Roots: c.roots, LookupHost: nil})
 }
 

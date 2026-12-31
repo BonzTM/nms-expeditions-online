@@ -17,7 +17,7 @@ var (
 type Problem int
 
 // The problems of Start, then those of Stop, then those of the state. RemoveLeftovers gives
-// ProblemLeftover or ProblemRunning.
+// ProblemLeftover or ProblemRunning. Start only warns of ProblemLeftover.
 const (
 	ProblemPortBusy Problem = iota + 1
 	// ProblemPort is any other failure to open a port.
