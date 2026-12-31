@@ -42,12 +42,14 @@ func thisComputer() (computer, error) {
 	}, nil
 }
 
-// runMenu needs root or administrator rights.
-func runMenu(argument string) error {
-	if !isAdministrator() {
+func runMenu(argument string) error { return startMenu(argument, isAdministrator(), thisComputer) }
+
+// startMenu needs root or administrator rights.
+func startMenu(argument string, hasRights bool, find func() (computer, error)) error {
+	if !hasRights {
 		return errors.New("This program must be run " + asAdministrator + ".") //nolint:staticcheck // the text of 1.1.3 for the player
 	}
-	c, err := thisComputer()
+	c, err := find()
 	if err != nil {
 		return err
 	}

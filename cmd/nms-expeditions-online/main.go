@@ -76,8 +76,9 @@ func exitCode(err error, stderr io.Writer) int {
 // run reads the arguments and starts the menu with the expedition file, or with "".
 func run(args []string, stdout, stderr io.Writer, menu func(argument string) error) error {
 	flags := flag.NewFlagSet("nms-expeditions-online", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(io.Discard) // exitCode prints the reason
 	flags.Usage = func() {
+		flags.SetOutput(stderr)
 		fmt.Fprintln(stderr, "Usage: nms-expeditions-online [-version] [expedition file]")
 		flags.PrintDefaults()
 	}

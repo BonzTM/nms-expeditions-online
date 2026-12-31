@@ -155,3 +155,28 @@ func TestNoUsableFile(t *testing.T) {
 		})
 	}
 }
+
+// A folder is not an expedition file, so it is no refused file either.
+func TestFolderWithTheNameOfAFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := launch(t, setup{files: oneFile})
+		if err := os.Mkdir(filepath.Join(p.folder, "folder.json"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p.enter("9")
+		p.enter("9")
+		if strings.Contains(p.output(), "folder.json") {
+			t.Errorf("output = %q", p.output())
+		}
+	})
+}
+
+func TestLongSeasonID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := launch(t, setup{installed: true, files: map[string]string{"a.json": `{"SeasonId": ` + strings.Repeat("7", 4300) + "}"}})
+		short := strings.Repeat("7", 300) + "..."
+		p.expect("Expedition:  a.json (SeasonId=" + short + ")\n")
+		p.enter("2")
+		p.expect("Loaded expedition: SeasonId=" + short + "\n")
+	})
+}

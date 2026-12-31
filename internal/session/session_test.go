@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -519,7 +520,7 @@ func TestMessagesSayWhatToDo(t *testing.T) {
 		session.ProblemPortBusy:    {"443", "copy of this program"},
 		session.ProblemPort:        {"443", "CAUSE", "administrator", "antivirus"},
 		session.ProblemLeftover:    {"CAUSE", "COMMAND", "administrator"},
-		session.ProblemAddresses:   {"CAUSE", "UDP port 53"},
+		session.ProblemAddresses:   {"UDP port 53"},
 		session.ProblemNoRoots:     {"ca-certificates"}, // AC-31
 		session.ProblemServers:     {"CAUSE"},
 		session.ProblemTrust:       {"CAUSE", "administrator", "antivirus"},
@@ -541,6 +542,47 @@ func TestMessagesSayWhatToDo(t *testing.T) {
 		}
 		if strings.Contains(failure.Error(), "\n") {
 			t.Errorf("problem %d: the text for the log has several lines", problem)
+		}
+	}
+}
+
+// explained is an error that has a text for the player.
+type explained struct{ error }
+
+func (explained) Message() string { return "No address for HOST." }
+
+// The player gets the text of the resolver, and only the log has its cause.
+func TestMessageOfAFailedLookup(t *testing.T) {
+	cause := errors.New("CAUSE")
+	for err, want := range map[error]string{
+		cause: "Cannot find the real game servers.",
+		fmt.Errorf("look up: %w", explained{cause}): "No address for HOST.",
+	} {
+		failure := &session.Error{Problem: session.ProblemAddresses, Err: err}
+		want += "\nCheck the internet connection, and allow UDP port 53 to these servers in the firewall or VPN."
+		if got := failure.Message(); got != want {
+			t.Errorf("Message = %q, want %q", got, want)
+		}
+		if !strings.Contains(failure.Error(), "CAUSE") {
+			t.Errorf("Error = %q", failure.Error())
+		}
+	}
+}
+
+func TestOneWarningForAllServers(t *testing.T) {
+	down := func(hosts ...string) (report session.Report) {
+		for i, host := range hosts {
+			report.Warnings = append(report.Warnings, session.Finding{Check: session.CheckUpstream, Host: host, Err: fmt.Errorf("reason %d", i)})
+		}
+		return report
+	}
+	for want, report := range map[string]session.Report{
+		"": down(),
+		"The real server a does not answer: reason 0":                                down("a"),
+		"The real servers a, b, c do not answer.\nThe reason of the first: reason 0": down("a", "b", "c"),
+	} {
+		if got := report.Warning(); got != want {
+			t.Errorf("Warning = %q, want %q", got, want)
 		}
 	}
 }

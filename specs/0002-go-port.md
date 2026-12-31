@@ -132,8 +132,8 @@ Each slice is one pull request of at most about 400 written lines with its tests
 | 8 | `internal/proxy`: message head and framing | 1 | AC-28, the framing cases of AC-11, fuzz |
 | 9 | `internal/proxy`: forwarding, interception, listeners | 2, 8 | AC-9 to AC-14 and AC-27 against a fake TLS server |
 | 10 | `internal/session`: start, stop, self-test, CRL server | 4 to 7, 9 | AC-16 to AC-18 and AC-31. A failure at each start step leaves nothing |
-| 11 | `internal/console` and wiring. The Go program is complete | 10 | AC-6, AC-19, the whole driver on Linux, the six planted defects |
-| 12 | Windows proof and packages: `run.sh`, archive, licenses, release for `2.*` tags. `1.*` tags still build Python | 11 | AC-21, AC-24, AC-26 and AC-30. The driver on the exe, with console close |
+| 11 | `internal/console` and wiring. The Go program is complete | 10 | AC-6, AC-19, the whole driver on Linux, five of the six planted defects. The driver on Linux cannot see the CA removal |
+| 12 | Windows proof and packages: `run.sh`, archive, licenses, release for `2.*` tags. `1.*` tags still build Python | 11 | AC-21, AC-24, AC-26 and AC-30. The driver on the exe, with console close. The planted defect of the CA removal |
 | 13 | Release notes and a README section for the candidate, then the tag `2.0.0-rc.1`. The rest of the README still describes 1.1.x, because players download it | 12 | AC-32, then AC-33 |
 | 14 | Branch `release/1.1`, removal of Python, all documents for 2.0.0, then the tag `2.0.0` | AC-33 | AC-23 and AC-34. The driver on the files of the release before it becomes public |
 

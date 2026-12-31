@@ -79,14 +79,20 @@ func TestCtrlCInATerminal(t *testing.T) {
 func TestClosedTerminal(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
-	p, window := l.launchInTerminal()
-	p.startProxy()
-	if !l.isTrusted() {
-		t.Fatal("the certificate is not there")
+	for _, phase := range []string{"menu", "running"} {
+		p, window := l.launchInTerminal()
+		if phase == "running" {
+			p.startProxy()
+			if !l.isTrusted() {
+				t.Fatal("the certificate is not there")
+			}
+		} else {
+			p.expect(choice)
+		}
+		if err := window.Close(); err != nil {
+			t.Fatal(err)
+		}
+		p.expectExit(128 + int(syscall.SIGHUP))
+		l.requireClean()
 	}
-	if err := window.Close(); err != nil {
-		t.Fatal(err)
-	}
-	<-p.ended
-	l.requireClean()
 }

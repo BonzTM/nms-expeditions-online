@@ -44,6 +44,24 @@ func New(primary, fallback netip.AddrPort) *Resolver {
 	}
 }
 
+// NoAddressError means that neither server gave a usable address. Error returns the text for
+// a log and Message the text for the player.
+type NoAddressError struct {
+	Host    string
+	Servers [2]netip.AddrPort
+	Err     error
+}
+
+func (e *NoAddressError) Error() string { return e.Err.Error() }
+
+func (e *NoAddressError) Unwrap() error { return e.Err }
+
+// Message is the text of 1.1.3.
+func (e *NoAddressError) Message() string {
+	return fmt.Sprintf("No address for %s. The DNS servers %s and %s did not give one.",
+		e.Host, e.Servers[0].Addr(), e.Servers[1].Addr())
+}
+
 // Lookup returns one address for each host, or an error if one host has none. It asks for
 // all hosts at the same time and waits at most 5 seconds for each server, so it takes at
 // most 10 seconds. It stops when ctx ends.
@@ -82,7 +100,7 @@ func (r *Resolver) lookup(ctx context.Context, host string) (netip.Addr, error) 
 		}
 		failed[i] = fmt.Errorf("server %v: %w", server, err)
 	}
-	return netip.Addr{}, fmt.Errorf("%w; %w", failed[0], failed[1])
+	return netip.Addr{}, &NoAddressError{Host: host, Servers: r.servers, Err: fmt.Errorf("%w; %w", failed[0], failed[1])}
 }
 
 // ask sends one query. The socket is connected, so the system drops a message from any

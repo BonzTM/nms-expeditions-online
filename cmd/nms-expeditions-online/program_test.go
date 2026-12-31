@@ -483,7 +483,7 @@ func TestCertificateOfACrash(t *testing.T) {
 	second := l.launch()
 	second.expect(choice)
 	second.write("2\n")
-	second.expect("ERROR: Cannot find the real game servers: no address")
+	second.expect("ERROR: Cannot find the real game servers.\nCheck the internet connection")
 	second.expect(pause)
 	l.requireClean()
 	writeFile(t, l.path("trusted.der"), "")
@@ -541,8 +541,8 @@ func TestSelfTest(t *testing.T) {
 		l := newLab(t)
 		l.upstream.Close()
 		out := l.launchProxy().output()
-		if !strings.Contains(out, "\n  WARNING: ") || !strings.Contains(out, "try again later") ||
-			strings.Contains(out, "PROBLEM") || strings.Contains(out, "enjoy") {
+		if !strings.Contains(out, "\n  WARNING: The real servers "+strings.Join(core.GameHosts(), ", ")+" do not answer.") || !strings.Contains(out, "try again later") ||
+			strings.Count(out, "WARNING") != 1 || strings.Contains(out, "PROBLEM") || strings.Contains(out, "enjoy") {
 			t.Errorf("output = %q", out)
 		}
 	})

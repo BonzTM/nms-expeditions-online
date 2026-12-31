@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -78,4 +79,27 @@ func TestFinishStop(t *testing.T) {
 		}
 		finishStop(func() error { return &session.Error{Problem: session.ProblemRemoval} }) // must return
 	})
+}
+
+func TestWrongFlagShowsItsReasonOnce(t *testing.T) {
+	var stderr bytes.Buffer
+	exitCode(run([]string{"-nope"}, io.Discard, &stderr, nil), &stderr)
+	if text := stderr.String(); strings.Count(text, "-nope") != 1 || !strings.Contains(text, "Usage: ") || !strings.Contains(text, "print the version") {
+		t.Errorf("stderr = %q", text)
+	}
+}
+
+// Without rights the program must not even look at the computer.
+func TestMenuNeedsRights(t *testing.T) {
+	asked := false
+	find := func() (computer, error) {
+		asked = true
+		return computer{}, errors.New("no computer")
+	}
+	if err := startMenu("", false, find); err == nil || !strings.Contains(err.Error(), asAdministrator) || asked {
+		t.Errorf("without rights: %v, asked = %v", err, asked)
+	}
+	if err := startMenu("", true, find); err == nil || !asked { // the control
+		t.Errorf("with rights: %v, asked = %v", err, asked)
+	}
 }

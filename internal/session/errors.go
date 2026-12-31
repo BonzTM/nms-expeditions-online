@@ -63,6 +63,9 @@ type Error struct {
 
 func (e *Error) Error() string {
 	text := "session: " + strings.ReplaceAll(e.summary(), "\n", " ")
+	if e.Problem == ProblemAddresses {
+		text += fmt.Sprintf(" (%v)", e.Err)
+	}
 	if e.Cleanup != nil {
 		text += "; " + e.Cleanup.Error()
 	}
@@ -103,8 +106,8 @@ func (e *Error) summary() string {
 	case ProblemLeftover:
 		return fmt.Sprintf("The proxy certificate of an earlier run cannot be removed: %v", e.Err)
 	case ProblemAddresses:
-		return fmt.Sprintf("Cannot find the real game servers: %v\n"+
-			"Check the internet connection, and allow UDP port 53 to these DNS servers in the firewall or VPN.", e.Err)
+		return e.failedLookup() + "\n" +
+			"Check the internet connection, and allow UDP port 53 to these servers in the firewall or VPN."
 	case ProblemNoRoots:
 		return "This system has no list of trusted certificate authorities, so the program cannot check the real game servers.\n" +
 			"Install the package ca-certificates, and then start this program again."
@@ -127,6 +130,19 @@ func (e *Error) summary() string {
 	default:
 		return fmt.Sprintf("The proxy failed: %v", e.Err)
 	}
+}
+
+// failedLookup has the text of the resolver for the player, if there is one. Its cause has
+// internal addresses and is only in Error.
+func (e *Error) failedLookup() string {
+	type explained interface {
+		error
+		Message() string
+	}
+	if failure, ok := errors.AsType[explained](e.Err); ok {
+		return failure.Message()
+	}
+	return "Cannot find the real game servers."
 }
 
 func (e *Error) stopTimeout() string {

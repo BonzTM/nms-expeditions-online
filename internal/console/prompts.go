@@ -6,7 +6,11 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 )
+
+// lateSignalLimit is how long the program waits for the signal of a closed terminal.
+const lateSignalLimit = 500 * time.Millisecond
 
 // Signals are the requests to stop. Each channel needs a buffer of one: the menu reads it
 // only while it waits, so a request during a cleanup stays there and interrupts nothing.
@@ -33,6 +37,7 @@ type prompts struct {
 	out        *Output
 	signals    Signals
 	terminated os.Signal // nil until the first request to end
+	inputEnded bool      // also when a later read worked
 }
 
 // ask returns the answer without outer spaces. Without an answer the question changes
@@ -69,6 +74,7 @@ func (p *prompts) readLine() (string, ending) {
 	}
 	p.input.reading = nil
 	if line.err != nil {
+		p.inputEnded = true
 		return "", inputEnded
 	}
 	return line.text, answered
@@ -83,6 +89,18 @@ func (p *prompts) isTerminated() bool {
 		}
 	}
 	return p.terminated != nil
+}
+
+// awaitLateSignal is for the end of the program. A closed terminal ends the input and sends
+// a signal, and the signal can be the second to arrive. The exit code belongs to it.
+func (p *prompts) awaitLateSignal() {
+	if p.isTerminated() || !p.inputEnded {
+		return
+	}
+	select {
+	case p.terminated = <-p.signals.Terminate:
+	case <-time.After(lateSignalLimit):
+	}
 }
 
 // forgetInterrupt drops a Ctrl+C that came during a cleanup or a change of the hosts file.
@@ -133,16 +151,25 @@ func (i *input) next() <-chan line {
 	return i.reading
 }
 
-// read returns the start of a line that is longer than the buffer, and skips its rest. The
-// last line needs no line end.
+// read returns an empty line for one that is longer than the buffer, because its start can
+// look like an answer. The last line needs no line end.
 func (i *input) read() line {
-	start, err := i.reader.ReadSlice('\n')
-	text := string(start)
-	for errors.Is(err, bufio.ErrBufferFull) {
-		_, err = i.reader.ReadSlice('\n')
+	text, err := i.reader.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		i.skipLine()
+		return line{}
 	}
-	if text != "" {
+	if len(text) > 0 {
 		err = nil
 	}
-	return line{text, err}
+	return line{string(text), err}
+}
+
+// skipLine ignores the end of the input, because the next read finds it again.
+func (i *input) skipLine() {
+	for {
+		if _, err := i.reader.ReadSlice('\n'); !errors.Is(err, bufio.ErrBufferFull) {
+			return
+		}
+	}
 }

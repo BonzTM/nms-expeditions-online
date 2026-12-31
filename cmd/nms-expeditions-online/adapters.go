@@ -57,7 +57,7 @@ func (a sessionAdapter) Start(ctx context.Context, expedition core.Expedition) e
 
 func (a sessionAdapter) SelfTest(ctx context.Context) (console.Report, error) {
 	report, err := a.Session.SelfTest(ctx)
-	return console.Report{Problems: messagesOf(report.Problems), Warnings: messagesOf(report.Warnings)}, err
+	return console.Report{Problems: messagesOf(report.Problems), Warning: report.Warning()}, err
 }
 
 func messagesOf(findings []session.Finding) []string {

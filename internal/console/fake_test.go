@@ -38,11 +38,16 @@ type fakeHosts struct {
 	failure             error
 	readableFailure     error
 	installs            int
+	// readTakes is how long the program needs to read the file.
+	readTakes time.Duration
+	// whenReadable runs in MakeReadable.
+	whenReadable func()
 	// during runs in the middle of a change.
 	during func()
 }
 
 func (h *fakeHosts) Redirects() console.Redirects {
+	time.Sleep(h.readTakes)
 	return console.Redirects{Installed: h.installed, Active: h.installed || h.leftover}
 }
 
@@ -61,8 +66,13 @@ func (h *fakeHosts) Install() error {
 	return h.change(true)
 }
 
-func (h *fakeHosts) Uninstall() error    { return h.change(false) }
-func (h *fakeHosts) MakeReadable() error { return h.readableFailure }
+func (h *fakeHosts) Uninstall() error { return h.change(false) }
+func (h *fakeHosts) MakeReadable() error {
+	if h.whenReadable != nil {
+		h.whenReadable()
+	}
+	return h.readableFailure
+}
 
 // fakeProxy is a session that keeps the rules of the real one: Stop ends each state.
 type fakeProxy struct {
@@ -103,6 +113,9 @@ func (p *fakeProxy) Start(ctx context.Context, expedition core.Expedition) error
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if ctx.Err() != nil { // as the session, which looks at it before each step
+		return planned("stopped before it was ready")
+	}
 	p.running = p.startFailure == nil
 	return p.startFailure
 }
@@ -215,7 +228,10 @@ func launch(t *testing.T, s setup) *program {
 		Hosts:   p.hosts, Proxy: p.proxy, Folder: p.folder, Argument: s.argument,
 	})
 	go func() { p.ended <- menu.Run() }()
-	t.Cleanup(p.closeInput)
+	t.Cleanup(func() {
+		p.closeInput()
+		time.Sleep(10 * time.Second) // each wait at the end is shorter
+	})
 	synctest.Wait()
 	return p
 }
@@ -266,6 +282,7 @@ func (p *program) hasEnded() bool {
 
 func (p *program) expectEnd(want os.Signal) {
 	p.t.Helper()
+	time.Sleep(time.Second) // longer than the wait for a late signal
 	if !p.hasEnded() {
 		p.t.Fatalf("the program still runs: %q", p.output())
 	}
