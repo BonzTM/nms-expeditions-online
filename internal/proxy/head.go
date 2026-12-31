@@ -18,7 +18,10 @@ const (
 )
 
 const (
+	connection       = "connection"
+	contentEncoding  = "content-encoding"
 	contentLength    = "content-length"
+	contentType      = "content-type"
 	transferEncoding = "transfer-encoding"
 	http10           = "HTTP/1.0"
 	http11           = "HTTP/1.1"
@@ -166,6 +169,20 @@ func lower(c byte) byte {
 		return c + 'a' - 'A'
 	}
 	return c
+}
+
+func newField(name, value string) field {
+	return field{line: name + ": " + value, name: strings.ToLower(name), value: value}
+}
+
+// asksForClose tells whether the lines of an HTTP/1.1 message end the connection.
+func (h *head) asksForClose() bool {
+	for option := range strings.SplitSeq(strings.Join(h.values(connection), ","), ",") {
+		if equalFold(strings.Trim(option, optionalSpace), "close") {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *head) values(name string) []string {

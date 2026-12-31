@@ -17,8 +17,8 @@ type Response struct {
 	StatusCode int
 	// Body is the decoded body.
 	Body []byte
-	// Close tells that the client connection must close after this answer: upstream said
-	// so, or it ended the body with the connection.
+	// Close tells that the client connection must close after this answer, because its lines
+	// say so.
 	Close bool
 
 	head    head
@@ -128,6 +128,8 @@ func (r *Response) read(source *bufio.Reader, size int, method string, f framing
 		r.chunked = f.chunked
 		if !f.chunked && f.length < 0 {
 			r.addLength()
+			// The body now ends without the connection, so only the lines can end it (AC-11).
+			r.Close = parsed.ProtoMinor == 0 && parsed.Close || r.head.asksForClose()
 		}
 	}
 	return parsed.Body.Close() // the body is at its end, so this reads nothing
@@ -147,8 +149,7 @@ func (r *Response) agrees(parsed *http.Response, method string, f framing) bool 
 }
 
 func (r *Response) addLength() {
-	value := strconv.Itoa(len(r.Body))
-	r.head.fields = append(r.head.fields, field{line: "Content-Length: " + value, name: contentLength, value: value})
+	r.head.fields = append(r.head.fields, newField("Content-Length", strconv.Itoa(len(r.Body))))
 }
 
 // WriteTo writes the received lines and the body. A chunked body has no extensions and

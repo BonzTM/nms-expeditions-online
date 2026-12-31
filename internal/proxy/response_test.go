@@ -100,7 +100,10 @@ func TestReadResponseRefuses(t *testing.T) {
 
 func TestResponseClose(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"HTTP/1.1 200 OK\r\n\r\nends with the connection":                        true,
+		// The client gets a length, so its connection stays usable (AC-11).
+		"HTTP/1.1 200 OK\r\n\r\nends with the connection":                        false,
+		"HTTP/1.1 200 OK\r\nConnection: x, Close\r\n\r\nends":                    true,
+		"HTTP/1.0 200 OK\r\n\r\nends":                                            true,
 		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n":                           false,
 		"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n":      true,
 		"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n":                           true,
