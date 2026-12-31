@@ -1,5 +1,6 @@
-# The gate. CI calls `make verify`. The recipes are single commands for sh, because
-# make also runs them on Windows.
+# The gate. CI calls `make verify`. The recipes of this file are single commands for sh,
+# because make also runs them on Windows. go.mk has the Go targets, and their gate needs
+# Linux, so the Windows job of CI calls `make verify-python`.
 
 .DEFAULT_GOAL := help
 
@@ -7,7 +8,9 @@ PIP_AUDIT_VERSION := 2.10.1
 EXPORT := uv export --frozen --quiet --no-emit-project
 
 .PHONY: help lock lock-check requirements-check sync format format-check lint test audit verify \
-	package-linux build verify-runtime
+	verify-python release-test package-linux build verify-runtime
+
+include go.mk
 
 help: ## Show this help.
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "} {printf "  %-20s %s\n", $$1, $$2}'
@@ -42,7 +45,13 @@ audit: ## Fail when a locked package, also a build tool, has a known advisory.
 	$(EXPORT) --all-groups --output-file .audit-requirements.txt
 	uvx pip-audit==$(PIP_AUDIT_VERSION) --disable-pip --require-hashes --requirement .audit-requirements.txt
 
-verify: lock-check requirements-check sync format-check lint test audit ## Run the full gate.
+verify-python: lock-check requirements-check sync format-check lint test audit ## Run the gate of the Python program.
+	@echo "verify-python: OK"
+
+release-test: ## Test the scripts that decide about a release.
+	scripts/test-release.sh
+
+verify: verify-python release-test go-verify ## Run the full gate.
 	@echo "verify: OK"
 
 package-linux: ## Build the Linux archive.

@@ -38,7 +38,7 @@ body:
     id: os-version
     attributes:
       label: Linux distribution and Python version
-      description: Only for Linux and Steam Deck. The command `python3 --version` shows the Python version.
+      description: Only for Linux and Steam Deck. The command `python3 --version` shows the Python version. Version 2 does not use Python.
       placeholder: "for example Ubuntu 24.04, Python 3.12.3"
 
   - type: input

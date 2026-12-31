@@ -13,6 +13,17 @@ updates:
       python:
         update-types: [minor, patch]
 
+  # The program and its tools have separate modules.
+  - package-ecosystem: gomod
+    directories: ["/", "/tools"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        update-types: [minor, patch]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

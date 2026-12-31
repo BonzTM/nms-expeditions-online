@@ -1,0 +1,199 @@
+# golangci-lint configuration, schema version 2.
+# Policy and the reason for each linter: https://github.com/BonzTM/coding-handbook/blob/main/golang/quality/linting.md
+# Copied from the handbook. Only the depguard rules belong to this project.
+version: "2"
+
+linters:
+  # Start from the upstream default set (errcheck, govet, ineffassign,
+  # staticcheck, unused) and add high-signal correctness, error-handling,
+  # security, and concurrency linters on top.
+  default: standard
+  enable:
+    - bodyclose      # HTTP/SQL response bodies are closed (leak + connection-reuse bug)
+    - depguard       # import boundaries between core, transport and storage
+    - copyloopvar    # loop-variable capture bugs (replaces exportloopref)
+    - errorlint      # %w wrapping and errors.Is/As usage, not == comparisons
+    - exhaustive     # switches over enum-style constants cover every value
+    - fatcontext     # contexts rebuilt inside loops (unbounded value-chain growth)
+    - gochecknoinits # no init() functions; wiring belongs in main/run
+    - gocritic       # broad correctness/performance/style diagnostics
+    - gosec          # security: unchecked file paths, weak crypto, SQL building
+    - intrange       # Go 1.22 `for i := range n` over manual counted loops
+    - misspell       # common misspellings in comments, strings, and identifiers
+    - modernize      # legacy patterns with modern stdlib replacements (min/max, slices, ...)
+    - nilerr         # returning nil when a non-nil error was just checked
+    - nilnesserr     # returning a nil error after a nil-pointer-deref guard
+    - noctx          # HTTP requests sent without a context.Context
+    - nolintlint     # every //nolint names a linter and carries a reason
+    - perfsprint     # cheaper alternatives to fmt.Sprintf on hot paths
+    - prealloc       # slices that should be preallocated in loops
+    - protogetter    # proto getters over direct field access (no-op without generated protobuf code)
+    - recvcheck      # mixed value/pointer receivers on the same type
+    - revive         # configurable replacement for the retired golint
+    - rowserrcheck   # sql.Rows.Err() is checked after iteration
+    - sloglint       # slog calls do not mix key-value args and slog.Attr in one call
+    - spancheck      # OTel spans are ended and errors recorded (no-op without the otel import)
+    - sqlclosecheck  # sql.Rows / sql.Stmt are closed
+    - testifylint    # correct testify assertion usage (no-op without testify)
+    - thelper        # test helpers call t.Helper() so failures point at the caller
+    - tparallel      # misuse of t.Parallel() between parent tests and subtests
+    - unconvert      # redundant type conversions
+    - unparam        # unused function parameters and results
+    - usestdlibvars  # use stdlib constants (http.StatusOK, time.RFC3339, ...)
+    - usetesting     # t.Context()/t.TempDir()/t.Setenv over raw os/context in tests
+    - wastedassign   # assignments whose value is never read
+
+  settings:
+    depguard:
+      # One rule for each package of the map in specs/0002-go-port.md. The longest match
+      # wins, so `allow` opens single packages below the denied `internal`. Each package
+      # has a probe that proves its rule: go.mk, go-boundary-check.
+      rules:
+        core:
+          list-mode: strict
+          files: ["**/internal/core/**", "!$test"]
+          # $gostd lists exact names, so a deny entry needs the same form to win.
+          allow:
+            - $gostd
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: net$, desc: "core does no I/O"}
+            - {pkg: net/http$, desc: "core does no I/O"}
+            - {pkg: os$, desc: "core does no I/O"}
+            - {pkg: os/exec$, desc: "core does no I/O"}
+        console:
+          list-mode: lax
+          files: ["**/internal/console/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/console
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "console knows only core; cmd connects the packages"}
+        dns:
+          list-mode: lax
+          files: ["**/internal/dns/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/dns
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "dns knows only core; cmd connects the packages"}
+        hosts:
+          list-mode: lax
+          files: ["**/internal/hosts/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/hosts
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "hosts knows only core; cmd connects the packages"}
+        identity:
+          list-mode: lax
+          files: ["**/internal/identity/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/identity
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "identity knows only core; cmd connects the packages"}
+        proxy:
+          list-mode: lax
+          files: ["**/internal/proxy/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/proxy
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "proxy knows only core; cmd connects the packages"}
+        session:
+          list-mode: lax
+          files: ["**/internal/session/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/session
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "session knows only core; cmd connects the packages"}
+        truststore:
+          list-mode: lax
+          files: ["**/internal/truststore/**", "!$test"]
+          allow:
+            - github.com/BonzTM/nms-expeditions-online/internal/truststore
+            - github.com/BonzTM/nms-expeditions-online/internal/core
+          deny:
+            - {pkg: github.com/BonzTM/nms-expeditions-online/internal, desc: "truststore knows only core; cmd connects the packages"}
+        windows-api:
+          list-mode: lax
+          files: ["$all", "!**/cmd/**", "!**/internal/hosts/**", "!**/internal/truststore/**", "!$test"]
+          deny:
+            - {pkg: golang.org/x/sys, desc: "only cmd, hosts and truststore call the Windows API"}
+    errcheck:
+      # An ignored error is a decision; force it to be explicit.
+      check-type-assertions: true
+      check-blank: true
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # struct field ordering is a micro-optimization, not a default gate
+    gosec:
+      excludes:
+        - G104 # duplicate of errcheck; avoid double-reporting unchecked errors
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    exhaustive:
+      # A default: branch is an explicit decision that covers the remaining values.
+      default-signifies-exhaustive: true
+    nolintlint:
+      # A bare //nolint is unauditable; name the linter and state the reason.
+      require-explanation: true
+      require-specific: true
+    sloglint:
+      # Mixing key-value args and slog.Attr in one call is a latent runtime bug.
+      no-mixed-args: true
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: var-declaration
+        - name: var-naming
+
+  exclusions:
+    generated: strict      # never lint files marked `// Code generated ... DO NOT EDIT.`
+    warn-unused: true      # an unused exclusion is dead config; surface it
+    presets:
+      - common-false-positives
+      - std-error-handling
+    rules:
+      # Tests carry different risk: noisy security and dup checks are not worth the friction.
+      - path: _test\.go
+        linters:
+          - gosec
+          - bodyclose
+          - noctx
+
+formatters:
+  # Formatters own source shape and are applied by `make -f go.mk go-fmt`.
+  enable:
+    - gofumpt   # stricter superset of `gofmt -s`
+    - gci       # deterministic, grouped import ordering
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+      custom-order: true
+  exclusions:
+    generated: strict

@@ -7,6 +7,7 @@ A local TLS proxy that lets a No Man's Sky player play an old expedition online.
 ```bash
 make verify           # the gate. Run it before you say that a change is complete
 make verify-runtime   # drives the shipped program in a container without a network
+make go-verify-runtime   # the same for the Go program, which becomes 2.0.0
 ```
 
 ## Invariants

@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.0-rc.1] - 2026-12-31
+
+A test version. Nobody has played the game with it yet. The program is written again in Go. The menu, the entries in the hosts file and the file names do not change, so you can go to this version and back to 1.1.3 without an uninstall.
+
+### Added
+
+- `run.sh` works for root, and names the next command when `sudo` is missing, when the program has no permission to start, or when the disk does not allow programs to start. It names the reason on another processor than x86-64
+- The self-test says if the real servers do not answer or if their certificate is not valid
+- Each release has the licenses of the code inside the program in `THIRD-PARTY-LICENSES.txt`
+
+### Changed
+
+- The Linux archive contains one complete program. It needs no Python and no `venv` module, and the first start downloads nothing
+- On Windows, the tool uses the certificate store directly and no longer starts `certutil`
+- An expedition file that contains `SeasonId`, `Hash`, `StartTimeUTC` or `EndTimeUTC` more than once is refused
+
+### Removed
+
+- Linux on processors other than x86-64, for example ARM. Stay on 1.1.3 there
+- `pip install` and `python -m nms_expeditions_online`
+- Windows 8.1. Windows 10 or newer is necessary
+
 ## [1.1.3] - 2026-12-31
 
 ### Added
@@ -123,7 +145,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - GitHub Actions release workflow (Windows `.exe` via PyInstaller, Linux tarball)
 - `run.sh` convenience script for Linux with dependency auto-install
 
-[Unreleased]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.3...HEAD
+[Unreleased]: https://github.com/BonzTM/nms-expeditions-online/compare/2.0.0-rc.1...HEAD
+[2.0.0-rc.1]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.3...2.0.0-rc.1
 [1.1.3]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.2...1.1.3
 [1.1.2]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.1...1.1.2
 [1.1.1]: https://github.com/BonzTM/nms-expeditions-online/compare/1.1.0...1.1.1
