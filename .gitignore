@@ -19,3 +19,9 @@ Thumbs.db
 # Virtual environments
 venv/
 .venv/
+
+# Go
+/nms-expeditions-online
+*.exe
+*.test
+cover.out

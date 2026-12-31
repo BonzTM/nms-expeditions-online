@@ -1,0 +1,15 @@
+{
+  "StringFileInfo": {
+    "CompanyName": "BonzTM",
+    "FileDescription": "NMS Expeditions Online",
+    "LegalCopyright": "AGPL-3.0-only",
+    "OriginalFilename": "NMSExpeditionsOnline.exe",
+    "ProductName": "NMS Expeditions Online"
+  },
+  "VarFileInfo": {
+    "Translation": {
+      "LangID": "0409",
+      "CharsetID": "04B0"
+    }
+  }
+}
