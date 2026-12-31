@@ -14,7 +14,7 @@ from nms_expeditions_online import certificates
 from nms_expeditions_online.certificates import CA_CERT_NAME, create_session_certificates
 from nms_expeditions_online.game_hosts import NMS_HOSTNAMES
 
-CRL_URL = "http://127.0.0.1:18625/crl"
+CRL_URL = "http://127.0.0.1:18625"
 
 
 @pytest.fixture(scope="module")
@@ -97,8 +97,10 @@ def test_ac15_the_server_certificate_is_short_lived_and_only_for_servers(session
     assert datetime.timedelta(hours=47) < leaf.not_valid_after_utc - now <= datetime.timedelta(hours=48)
     usage = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     assert list(usage) == [ExtendedKeyUsageOID.SERVER_AUTH]
+    serial = x509.load_der_x509_certificate(session[0].certificate).serial_number
+    assert session[0].crl_path == f"/crl/{serial:x}"
     points = leaf.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
-    assert points[0].full_name[0].value == CRL_URL
+    assert points[0].full_name[0].value == CRL_URL + session[0].crl_path
 
 
 def test_ac15_the_revocation_list_is_empty_and_signed_by_the_authority(session):

@@ -241,7 +241,7 @@ def test_the_revocation_server_sends_the_list_while_a_silent_client_waits(make):
     proxy.start()
     with socket.create_connection(("127.0.0.1", crl_port(proxy))):
         connection = http.client.HTTPConnection("127.0.0.1", crl_port(proxy), timeout=3)
-        connection.request("GET", "/crl")
+        connection.request("GET", proxy.authority.crl_path)
         response = connection.getresponse()
         assert (response.status, response.read()) == (200, proxy.authority.revocation_list)
         assert response.getheader("Content-Type") == "application/pkix-crl"
@@ -260,6 +260,56 @@ def test_a_connection_over_the_limit_is_closed_and_a_free_place_is_used_again(ma
     _wait_until(lambda: proxy._servers[0]._slots._value == MAX_CONNECTIONS)
     with GameClient(proxy, STATIC) as client:
         assert client.ask(request("GET", "/season", STATIC))[0] == 200
+
+
+@pytest.mark.parametrize("where", ["resolve", "certificates", "install"])
+def test_ac17_a_system_error_during_the_start_is_a_start_error_after_the_cleanup(make, store, monkeypatch, where):
+    def fail(*_, **__):
+        raise OSError(28, "No space left on device")
+
+    options = {"resolve": fail} if where == "resolve" else {}
+    if where == "certificates":
+        monkeypatch.setattr("tempfile.TemporaryDirectory", fail)
+    if where == "install":
+        store.on_install = fail
+    proxy = make(**options)
+    with pytest.raises(StartError, match="No space left on device"):
+        proxy.start()
+    assert store.trusted == [] and not is_listening(proxy.port)
+
+
+def test_ac17_a_later_start_waits_for_a_port_that_becomes_free(make):
+    other = socket.create_server(("127.0.0.1", 0))
+    timer = threading.Timer(0.5, other.close)
+    proxy = make(port=other.getsockname()[1])
+    timer.start()
+    proxy.start(bind_timeout=5)
+    assert is_listening(proxy.port)
+
+
+def test_ac17_the_wait_for_the_port_ends_and_names_the_game(make):
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        start = time.monotonic()
+        with pytest.raises(StartError, match="(?s)already in use.*close the game"):
+            make(port=other.getsockname()[1]).start(bind_timeout=0.6)
+        assert 0.5 < time.monotonic() - start < 2
+        start = time.monotonic()
+        with pytest.raises(StartError) as error:
+            make(port=other.getsockname()[1]).start()
+        assert time.monotonic() - start < 0.4 and "close the game" not in str(error.value)
+
+
+def test_the_revocation_address_belongs_to_one_run(make):
+    """Windows keeps a list by its address until it expires, and each run has another authority."""
+    first, second = make(), make()
+    first.start()
+    second.start()
+    assert first.authority.crl_path != second.authority.crl_path
+    for path, status in ((first.authority.crl_path, 200), (second.authority.crl_path, 404), ("/crl", 404)):
+        connection = http.client.HTTPConnection("127.0.0.1", crl_port(first), timeout=3)
+        connection.request("GET", path)
+        assert connection.getresponse().status == status
+        connection.close()
 
 
 @pytest.mark.parametrize("case", ["same", "other-expedition", "not-running"])

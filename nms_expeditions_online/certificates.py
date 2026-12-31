@@ -26,6 +26,7 @@ class Authority:
 
     certificate: bytes
     revocation_list: bytes
+    crl_path: str
 
     def pem(self) -> str:
         return ssl.DER_cert_to_PEM_cert(self.certificate)
@@ -143,9 +144,12 @@ def _load_into_context(context: ssl.SSLContext, certificate: x509.Certificate, k
 
 
 def create_session_certificates(
-    hostnames: Sequence[str], crl_url: str, now: datetime.datetime | None = None
+    hostnames: Sequence[str], crl_server: str, now: datetime.datetime | None = None
 ) -> tuple[Authority, ssl.SSLContext]:
     """Create an authority and a TLS server context for the names.
+
+    crl_server is the start of the address of the revocation list. The path contains the serial number of the
+    authority, because Windows keeps a list by its address until it expires, and the next run has another authority.
 
     The private key of the authority lives only inside this call, so nobody can sign more certificates later.
     """
@@ -153,10 +157,12 @@ def create_session_certificates(
     validity = _Validity(now - BACKDATE, now + VALIDITY)
     ca_key, server_key = _new_key(), _new_key()
     ca_certificate = _sign_authority(ca_key, hostnames, validity)
-    server_certificate = _sign_server(ca_key, server_key.public_key(), hostnames, crl_url, validity)
+    crl_path = f"/crl/{ca_certificate.serial_number:x}"
+    server_certificate = _sign_server(ca_key, server_key.public_key(), hostnames, crl_server + crl_path, validity)
     authority = Authority(
         certificate=ca_certificate.public_bytes(serialization.Encoding.DER),
         revocation_list=_sign_revocation_list(ca_key, validity),
+        crl_path=crl_path,
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     _load_into_context(context, server_certificate, server_key)

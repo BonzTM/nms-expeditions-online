@@ -221,6 +221,7 @@ class RevocationServer(LoopbackServer):
 
     def __init__(self, port: int) -> None:
         super().__init__(port, RevocationHandler)
+        self.path = ""
         self.revocation_list = b""
 
 
@@ -232,6 +233,9 @@ class RevocationHandler(BaseHTTPRequestHandler):
     server: RevocationServer
 
     def do_GET(self) -> None:
+        if self.path != self.server.path:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
         body = self.server.revocation_list
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "application/pkix-crl")

@@ -84,6 +84,18 @@ class WindowsTrustStore:
 
     def remove(self) -> str | None:
         """Remove every authority of this tool, also one that a crash left."""
+        try:
+            problem = self._remove_all()
+        except OSError as error:
+            problem = f"the store cannot be read: {error}"
+        if problem is None:
+            return None
+        return (
+            f'The certificate "{CA_CERT_NAME}" is possibly still trusted ({problem}).\n'
+            f"Open a command prompt as administrator and run:\n  {REMOVE_COMMAND}"
+        )
+
+    def _remove_all(self) -> str | None:
         problem: str | None = None
         for _ in range(MAX_REMOVALS):
             if not self._is_installed():
@@ -91,12 +103,7 @@ class WindowsTrustStore:
             problem = self._certutil(["-delstore", "Root", CA_CERT_NAME])
             if problem:
                 break
-        if not self._is_installed():
-            return None
-        return (
-            f'The certificate "{CA_CERT_NAME}" is still trusted ({problem or "it is still in the store"}).\n'
-            f"Open a command prompt as administrator and run:\n  {REMOVE_COMMAND}"
-        )
+        return (problem or "it is still in the store") if self._is_installed() else None
 
     def _is_installed(self) -> bool:
         name = CA_CERT_NAME.encode()

@@ -75,6 +75,14 @@ def test_ac16_a_failed_code_with_an_empty_store_is_a_success():
     assert RootStore(OURS, problem="certutil stopped with code 0x5").open().remove() is None
 
 
+def test_ac16_a_root_store_that_cannot_be_read_names_the_command():
+    def fail():
+        raise OSError("access denied")
+
+    text = WindowsTrustStore(RootStore().certutil, fail).remove()
+    assert text is not None and "access denied" in text and REMOVE_COMMAND in text
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a shell script")
 @pytest.mark.parametrize(
     ("script", "expected"),

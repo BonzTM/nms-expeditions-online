@@ -3,7 +3,9 @@
 import errno
 import ssl
 import threading
+import time
 from collections.abc import Callable, Mapping
+from typing import TypeVar
 
 from nms_expeditions_online.certificates import Authority, create_session_certificates
 from nms_expeditions_online.console import log, say
@@ -19,6 +21,9 @@ PORT = 443
 CRL_PORT = 18625
 WSAEACCES = 10013
 UPSTREAM_CHECK_TIMEOUT = 5.0
+BIND_INTERVAL = 0.25
+
+Server = TypeVar("Server", bound=LoopbackServer)
 
 
 class StartError(Exception):
@@ -60,7 +65,7 @@ class ProxyServer:
         self._crl_port = CRL_PORT if crl_port is None and is_windows() else crl_port
         self._resolve = resolve
         self._upstream_port = upstream_port
-        self._upstream_context = upstream_context or ssl.create_default_context()
+        self._upstream_context = upstream_context
         self._upstream_timeout = upstream_timeout
         self._trust_store = trust_store or system_trust_store()
         self._upstream: Upstream | None = None
@@ -69,14 +74,22 @@ class ProxyServer:
         self._stopping = threading.Event()
         self._trust_lock = threading.Lock()
         self._is_trusted = False
+        self._bind_deadline = 0.0
+        self._waits_for_port = False
 
-    def start(self) -> None:
+    def start(self, *, bind_timeout: float = 0.0) -> None:
         """Start the proxy, or raise StartError and leave nothing behind.
 
-        The certificate becomes trusted last, when nothing else can fail any more.
+        The certificate becomes trusted last, when nothing else can fail any more. bind_timeout is how long to wait
+        for a busy port.
         """
+        self._bind_deadline = time.monotonic() + bind_timeout
+        self._waits_for_port = bind_timeout > 0
         try:
             self._start()
+        except (OSError, RuntimeError) as error:  # for example a full disk, an antivirus, or no more threads
+            self.stop()
+            raise StartError(f"The proxy did not start: {type(error).__name__}: {error}") from error
         except BaseException:
             self.stop()
             raise
@@ -108,34 +121,42 @@ class ProxyServer:
         game, revocation = self._open_listeners()
         say(f"Loaded expedition: SeasonId={self.expedition.season_id}")
         self._remove_stale_authority()
+        context_to_upstream = self._upstream_context or ssl.create_default_context()
         addresses = self._resolve_addresses()
         crl_port = CRL_PORT if revocation is None else revocation.port
-        self.authority, context = create_session_certificates(NMS_HOSTNAMES, f"http://{LOOPBACK}:{crl_port}/crl")
+        self.authority, context = create_session_certificates(NMS_HOSTNAMES, f"http://{LOOPBACK}:{crl_port}")
         self._upstream = Upstream(
-            addresses, self._upstream_port, self._upstream_context, game.sockets, self._upstream_timeout
+            addresses, self._upstream_port, context_to_upstream, game.sockets, self._upstream_timeout
         )
         game.configure(context, self._upstream)
         if revocation is not None:
+            revocation.path = self.authority.crl_path
             revocation.revocation_list = self.authority.revocation_list
         self._serve()
         self._trust(self.authority)
 
     def _open_listeners(self) -> tuple[GameServer, RevocationServer | None]:
         """Bind the ports first. This is quick, and it shows that no other copy of this program runs."""
-        try:
-            game = GameServer(self.port, self.expedition)
-        except OSError as error:
-            raise StartError(bind_problem(error, self.port)) from error
-        self._servers.append(game)
+        game = self._bind(self.port, lambda: GameServer(self.port, self.expedition))
         self.port = game.port
-        if self._crl_port is None:
-            return game, None
-        try:
-            revocation = RevocationServer(self._crl_port)
-        except OSError as error:
-            raise StartError(bind_problem(error, self._crl_port)) from error
-        self._servers.append(revocation)
-        return game, revocation
+        crl_port = self._crl_port
+        return game, None if crl_port is None else self._bind(crl_port, lambda: RevocationServer(crl_port))
+
+    def _bind(self, port: int, create: Callable[[], Server]) -> Server:
+        """Create a listener. Try again until the deadline while the port is busy.
+
+        Windows keeps an exclusive port busy while a connection of the run before is still open.
+        """
+        while True:
+            try:
+                server = create()
+            except OSError as error:
+                if time.monotonic() < self._bind_deadline and not self._stopping.wait(BIND_INTERVAL):
+                    continue
+                hint = "\nIf No Man's Sky is running, close the game first." if self._waits_for_port else ""
+                raise StartError(bind_problem(error, port) + hint) from error
+            self._servers.append(server)
+            return server
 
     def _resolve_addresses(self) -> Mapping[str, str]:
         say("Resolving NMS server IPs...")
