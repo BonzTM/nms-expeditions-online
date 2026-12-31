@@ -1,13 +1,32 @@
+# The cooldown gives others the time to find a bad release. Security updates do not wait.
 version: 2
 updates:
-  - package-ecosystem: pip
+  # After an update of cryptography, run `make lock`: requirements.txt is an export of uv.lock,
+  # and the gate fails until both match.
+  - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        update-types: [minor, patch]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
+
+  # The base image of the runtime driver.
+  - package-ecosystem: docker
+    directory: /scripts/runtime
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

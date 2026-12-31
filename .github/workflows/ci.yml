@@ -1,31 +1,165 @@
-name: CI
+# Tests the code, builds what a player downloads, and uses exactly these files as a player does.
+# The release calls this workflow and publishes the same files.
+name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+# The name of the caller is no part of the group. A release would otherwise wait for itself.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  verify:
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
-
+        include:
+          - { os: ubuntu-latest, python: "3.11" } # the minimum, and the Python of Debian 12
+          - { os: ubuntu-latest, python: "3.15" } # the newest stable version
+          - { os: windows-latest, python: "3.12" } # the version in the exe, see .python-version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: ${{ matrix.python-version }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: ${{ github.ref_type != 'tag' }}
+      - run: make verify
 
-      - name: Install dependencies
-        run: pip install -e ".[dev]"
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make package-linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: dist/nms-expeditions-online-linux.tar.gz
+          if-no-files-found: error
 
-      - name: Lint
-        run: ruff check .
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: ${{ github.ref_type != 'tag' }}
+      - run: make build
+        env:
+          # The Python of the runner is older. The exe contains its Python, so it must have the current fixes.
+          UV_MANAGED_PYTHON: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: dist/NMSExpeditionsOnline.exe
+          if-no-files-found: error
 
-      - name: Test
-        run: pytest -v
+  # AC-20: a player unpacks the archive on a clean system. Ubuntu 22.04 stands for an old Python.
+  clean-linux:
+    needs: build-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12-slim", "debian:13-slim", "ubuntu:24.04", "ubuntu:22.04", "archlinux:latest"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux
+          path: dist
+      - run: scripts/verify-archive.sh dist/nms-expeditions-online-linux.tar.gz "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+          EVIDENCE_DIR: evidence
+      - if: failure()
+        run: tail -n 40 evidence/*.txt
+
+  runtime-linux:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux
+          path: dist
+      - run: scripts/verify-runtime.sh dist/nms-expeditions-online-linux.tar.gz
+        env:
+          EVIDENCE_DIR: evidence
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-linux
+          path: evidence
+          retention-days: 14
+
+  # The driver changes the hosts file and the trust store. Only a runner that is thrown away may do that.
+  runtime-windows:
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-windows
+          path: dist
+      # Python 3.13 and newer check certificates strictly. AC-15 needs such a client.
+      - run: >-
+          uv run --no-project --python 3.15
+          python scripts/runtime/windows.py dist/NMSExpeditionsOnline.exe --disposable-computer
+        env:
+          EVIDENCE_DIR: evidence
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-windows
+          path: evidence
+          retention-days: 14
+
+  # Branch protection requires only this job. A skipped job counts as a failure here.
+  gate:
+    if: always()
+    needs: [verify, build-linux, build-windows, clean-linux, runtime-linux, runtime-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the success of every job
+        run: |
+          echo "$NEEDS"
+          jq --exit-status 'length == 6 and all(.[]; .result == "success")' <<<"$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}
