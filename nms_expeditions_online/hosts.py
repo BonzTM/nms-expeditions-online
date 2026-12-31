@@ -7,7 +7,6 @@ Pure functions compute the new content. The functions below them do the I/O.
 import errno
 import io
 import os
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -26,7 +25,12 @@ HOSTS_ENTRIES = [
 
 _REDIRECTS = {tuple(entry.encode("ascii").split()) for entry in HOSTS_ENTRIES}
 
-_READ_ALL = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+# The mode that 1.1.1 and 1.1.2 leave, and the usual mode of a hosts file.
+_BROKEN_MODE = 0o600
+_USUAL_MODE = 0o644
+
+# A filesystem or a policy can refuse a single attribute. shutil.copystat() ignores the same errors.
+_IGNORED_XATTR_ERRORS = {errno.EPERM, errno.EACCES, errno.EINVAL, errno.ENODATA, errno.ENOTSUP}
 
 # Errors of a rename, or of a temp file beside the target, when the hosts file is a mount of its own.
 _MOUNTED_FILE_ERRORS = {errno.EBUSY, errno.EXDEV, errno.EROFS}
@@ -48,12 +52,23 @@ def _split_lines(content: bytes) -> list[bytes]:
     return io.BytesIO(content).readlines()
 
 
+def _text_after_end_marker(line: bytes) -> bytes:
+    """Return the user's text on the END line, or nothing.
+
+    Without a final newline, a line that somebody appends to the file lands there.
+    """
+    marker = SENTINEL_END.encode("ascii")
+    text = line.removeprefix(marker)
+    return text if line.startswith(marker) and text.strip() and marker not in text else b""
+
+
 def _find_marker(lines: list[bytes], sentinel: str, name: str) -> int | None:
     """Return the index of the only line with this marker, or None. Raise if it is edited or repeated."""
     marker = sentinel.encode("ascii")
     found = [i for i, line in enumerate(lines) if marker.lstrip(b"# ") in line]
     for i in found:
-        if lines[i].strip() != marker:
+        joined = sentinel == SENTINEL_END and _text_after_end_marker(lines[i])
+        if lines[i].strip() != marker and not joined:
             raise _MarkerError(f"the {name} marker was edited (line {i + 1})")
     if len(found) > 1:
         numbers = ", ".join(str(i + 1) for i in found)
@@ -91,25 +106,31 @@ def _has_complete_block(content: bytes) -> bool:
     return block is not None and _active_redirects(lines[block[0] : block[1]]) == _REDIRECTS
 
 
+def _newline_of(lines: list[bytes], default: bytes) -> bytes:
+    """Return the line ending of the last line that has one."""
+    terminated = [line for line in lines if line.endswith(b"\n")]
+    if not terminated:
+        return default
+    return b"\r\n" if terminated[-1].endswith(b"\r\n") else b"\n"
+
+
 def _add_block(content: bytes, default_newline: bytes) -> bytes:
     """Append the block, or renew an incomplete one in its place.
 
     If the content has no final newline, the block gets none either. _remove_block
-    uses this to give back the exact original.
+    uses this to give back the exact original. Text after the END marker gets its own line.
     """
-    if _has_complete_block(content):
-        return content
     lines = _split_lines(content)
-    terminated = [line for line in lines if line.endswith(b"\n")]
-    newline = default_newline
-    if terminated:
-        newline = b"\r\n" if terminated[-1].endswith(b"\r\n") else b"\n"
+    block = _find_block(lines)
+    user_text = _text_after_end_marker(lines[block[1]]) if block else b""
+    if _has_complete_block(content) and not user_text:
+        return content
+    newline = _newline_of(lines[: block[0] + 1] if block else lines, default_newline)
     text = newline.join(line.encode("ascii") for line in [SENTINEL_START, *HOSTS_ENTRIES, SENTINEL_END])
 
-    block = _find_block(lines)
-    if block is not None:
+    if block:
         start, end = block
-        ending = lines[end][len(lines[end].rstrip(b"\r\n")) :]
+        ending = newline + user_text if user_text else lines[end][len(lines[end].rstrip(b"\r\n")) :]
         return b"".join(lines[:start]) + text + ending + b"".join(lines[end + 1 :])
     if content and not content.endswith(b"\n"):
         return content + newline + text
@@ -117,17 +138,18 @@ def _add_block(content: bytes, default_newline: bytes) -> bytes:
 
 
 def _remove_block(content: bytes) -> bytes:
-    """Remove the block and nothing else."""
+    """Remove the block and nothing else. Text after the END marker stays as its own line."""
     lines = _split_lines(content)
     block = _find_block(lines)
     if block is None:
         return content
     start, end = block
     before, after = b"".join(lines[:start]), b"".join(lines[end + 1 :])
-    if not lines[end].endswith(b"\n"):
+    user_text = _text_after_end_marker(lines[end])
+    if not user_text and not lines[end].endswith(b"\n"):
         # The original had no final newline: _add_block put one before the block.
         before = before.removesuffix(b"\r\n" if lines[start].endswith(b"\r\n") else b"\n")
-    return before + after
+    return before + user_text + after
 
 
 # --- I/O ---
@@ -138,10 +160,29 @@ def _read_hosts(path: str) -> bytes:
         return f.read()
 
 
+def _copy_xattrs(path: str, fd: int) -> None:
+    """Copy the extended attributes, such as the SELinux label and the ACL, where the platform has them."""
+    if not hasattr(os, "listxattr"):
+        return
+    try:
+        names = os.listxattr(path)
+    except OSError as e:
+        if e.errno not in _IGNORED_XATTR_ERRORS:
+            raise
+        return
+    for name in names:
+        try:
+            os.setxattr(fd, name, os.getxattr(path, name))
+        except OSError as e:
+            if e.errno not in _IGNORED_XATTR_ERRORS:
+                raise
+
+
 def _replace_file(path: str, content: bytes) -> None:
     """Replace a file atomically and keep its owner, mode and extended attributes (POSIX).
 
     The temp file is in the same directory, so os.replace() stays on one filesystem.
+    The metadata goes through the descriptor, so a swapped temp name cannot redirect it.
     """
     info = os.stat(path)
     fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".hosts_tmp_")
@@ -150,8 +191,8 @@ def _replace_file(path: str, content: bytes) -> None:
             f.write(content)
             f.flush()
             os.fchown(f.fileno(), info.st_uid, info.st_gid)
-            shutil.copystat(path, tmp_path)  # mode, and the SELinux label and ACL on Linux
-            os.utime(tmp_path)  # but not the old time: DNS caches look at it
+            _copy_xattrs(path, f.fileno())
+            os.fchmod(f.fileno(), stat.S_IMODE(info.st_mode))
             os.fsync(f.fileno())
         os.replace(tmp_path, path)
     except BaseException:
@@ -222,8 +263,8 @@ def _describe_error(error: Exception, path: str) -> str:
     if isinstance(error, _MarkerError):
         return (
             f"The NMS block in {path} is damaged: {error}. Nothing was changed. "
-            "Open the file in a text editor. Delete each line that contains NMS-EXPEDITIONS-ONLINE "
-            "and each line that redirects a nomanssky.com host. Then try again."
+            "Open the file in a text editor. Delete the NMS-EXPEDITIONS-ONLINE markers "
+            "and the nomanssky.com redirects. Keep any text of your own on these lines. Then try again."
         )
     if not isinstance(error, OSError):
         return str(error)
@@ -286,14 +327,14 @@ def ensure_readable() -> str | None:
     """Let all users read the hosts file again (POSIX). Returns error message or None.
 
     Versions 1.1.1 and 1.1.2 left it at 0600, which breaks name lookups for other users.
+    Any other mode is the choice of the user and stays.
     """
     if is_windows():
         return None
     path = get_hosts_path()
     try:
-        mode = stat.S_IMODE(os.stat(path).st_mode)
-        if not mode & stat.S_IROTH:
-            os.chmod(path, mode | _READ_ALL)
+        if stat.S_IMODE(os.stat(path).st_mode) == _BROKEN_MODE:
+            os.chmod(path, _USUAL_MODE)
     except OSError as e:
         return _describe_error(e, path)
     return None

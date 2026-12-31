@@ -6,6 +6,7 @@ The criteria (AC-n) are in specs/0001-release-1-1-3.md.
 import errno
 import os
 import stat
+import tempfile
 
 import pytest
 
@@ -170,8 +171,36 @@ def test_ac1_uninstall_keeps_lines_after_the_block(monkeypatch, tmp_path, after)
     assert hosts_file.read_bytes() == USER + after
 
 
+JOINED = b"10.0.0.9 pc\n"
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("more", [b"", b"10.0.0.8 tv\n"], ids=["one-line", "two-lines"])
+@pytest.mark.parametrize("reinstall", [False, True])
+def test_ac1_line_appended_after_the_end_marker_is_kept(monkeypatch, tmp_path, newline, more, reinstall):
+    original = b"# a" + newline + b"127.0.0.1 localhost"
+    hosts_file = _patch_hosts(monkeypatch, tmp_path, original)
+    assert install() is None
+    with open(hosts_file, "ab") as f:  # echo "10.0.0.9 pc" >> hosts
+        f.write(JOINED + more)
+    assert is_installed() is True
+    if reinstall:
+        assert install() is None
+        block = BLOCK.replace(b"\n", newline)
+        assert hosts_file.read_bytes() == original + newline + block + newline + JOINED + more
+    assert uninstall() is None
+    assert hosts_file.read_bytes() == original + newline + JOINED + more
+
+
+def test_ac1_repair_of_an_incomplete_block_keeps_the_line_after_the_end_marker(monkeypatch, tmp_path):
+    hosts_file = _patch_hosts(monkeypatch, tmp_path, USER + START_LINE + END_LINE.strip() + JOINED)
+    assert is_installed() is False
+    assert install() is None
+    assert hosts_file.read_bytes() == USER + BLOCK + b"\n" + JOINED
+
+
 @posix_only
-@pytest.mark.parametrize("mode", [0o644, 0o664, 0o444])
+@pytest.mark.parametrize("mode", [0o644, 0o664, 0o444, 0o640, 0o400])
 def test_ac1_mode_is_unchanged_after_install_and_after_uninstall(monkeypatch, tmp_path, mode):
     hosts_file = _patch_hosts(monkeypatch, tmp_path, USER)
     hosts_file.chmod(mode)
@@ -192,6 +221,52 @@ def test_ac1_group_is_unchanged(monkeypatch, tmp_path):
     assert hosts_file.stat().st_gid == other_groups[0]
     assert uninstall() is None
     assert hosts_file.stat().st_gid == other_groups[0]
+
+
+@posix_only
+def test_ac1_owner_and_group_are_both_set_on_the_new_file(monkeypatch, tmp_path):
+    # Only root can give a file to another user, so record the request.
+    hosts_file = _patch_hosts(monkeypatch, tmp_path, USER)
+    calls = []
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)))
+    info = hosts_file.stat()
+    assert install() is None
+    assert calls == [(info.st_uid, info.st_gid)]
+
+
+@pytest.mark.skipif(not hasattr(os, "setxattr"), reason="no extended attributes on this platform")
+def test_ac1_extended_attributes_are_unchanged(monkeypatch, tmp_path):
+    hosts_file = _patch_hosts(monkeypatch, tmp_path, USER)
+    try:
+        os.setxattr(hosts_file, "user.nms_test", b"keep")
+    except OSError as e:
+        if e.errno != errno.ENOTSUP:
+            raise
+        pytest.skip("the filesystem has no user attributes")
+    assert install() is None
+    assert os.getxattr(hosts_file, "user.nms_test") == b"keep"
+    assert uninstall() is None
+    assert os.getxattr(hosts_file, "user.nms_test") == b"keep"
+
+
+@posix_only
+def test_ac1_swapped_temp_name_does_not_touch_another_file(monkeypatch, tmp_path):
+    _patch_hosts(monkeypatch, tmp_path, USER)
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"secret")
+    victim.chmod(0o640)
+    os.utime(victim, (1, 1))
+    real_mkstemp = tempfile.mkstemp
+
+    def swapped_mkstemp(**kwargs):
+        fd, name = real_mkstemp(**kwargs)
+        os.unlink(name)
+        os.symlink(victim, name)
+        return fd, name
+
+    monkeypatch.setattr(tempfile, "mkstemp", swapped_mkstemp)
+    install()
+    assert (_mode(victim), victim.stat().st_mtime, victim.read_bytes()) == (0o640, 1, b"secret")
 
 
 @posix_only
@@ -231,6 +306,16 @@ def test_ac1_a_change_has_a_new_time_so_that_dns_caches_see_it(monkeypatch, tmp_
     assert hosts_file.stat().st_mtime > 1
 
 
+def test_ac1_content_written_in_place_is_synced(monkeypatch, tmp_path):
+    hosts_file = _patch_hosts(monkeypatch, tmp_path, b"")
+    monkeypatch.setattr(hosts, "is_windows", lambda: True)
+    synced = []
+    real_fsync = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(os.fstat(fd).st_size), real_fsync(fd)))
+    assert install() is None
+    assert synced == [hosts_file.stat().st_size]
+
+
 def test_ac1_windows_writes_into_the_same_file_to_keep_its_acl(monkeypatch, tmp_path):
     hosts_file = _patch_hosts(monkeypatch, tmp_path, b"# x\r\n")
     monkeypatch.setattr(hosts, "is_windows", lambda: True)
@@ -256,11 +341,12 @@ def test_ac2_mode_0600_becomes_0644(monkeypatch, tmp_path, action, content):
 
 
 @posix_only
-def test_ac2_ensure_readable_keeps_content_and_a_readable_mode(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode", [0o664, 0o640, 0o400])
+def test_ac2_ensure_readable_keeps_content_and_any_other_mode(monkeypatch, tmp_path, mode):
     hosts_file = _patch_hosts(monkeypatch, tmp_path, USER)
-    hosts_file.chmod(0o664)
+    hosts_file.chmod(mode)
     assert hosts.ensure_readable() is None
-    assert _mode(hosts_file) == 0o664
+    assert _mode(hosts_file) == mode
     assert hosts_file.read_bytes() == USER
 
 
@@ -291,8 +377,10 @@ ENTRIES = "\n".join(HOSTS_ENTRIES).encode() + b"\n"
         pytest.param((START_LINE + ENTRIES + END_LINE) * 2, "START marker is repeated", id="block-repeated"),
         pytest.param(END_LINE + ENTRIES + START_LINE, "END marker is before the START marker", id="misordered"),
         pytest.param(b"#x" + START_LINE + ENTRIES + END_LINE, "START marker was edited", id="start-edited"),
+        pytest.param(START_LINE + ENTRIES + b"x" + END_LINE, "END marker was edited", id="end-edited"),
+        pytest.param(START_LINE + ENTRIES + END_LINE.strip() + END_LINE, "END marker was edited", id="end-twice"),
         pytest.param(
-            START_LINE + ENTRIES + SENTINEL_END.encode() + b"10.0.0.9 pc\n", "END marker was edited", id="end-joined"
+            START_LINE.strip() + b"10.0.0.9 pc\n" + ENTRIES + END_LINE, "START marker was edited", id="start-joined"
         ),
         pytest.param(
             (START_LINE + ENTRIES + END_LINE).replace(b"# NMS", b"#NMS"), "START marker was edited", id="both-edited"
@@ -304,6 +392,7 @@ def test_ac3_damaged_markers_change_nothing_and_are_named(monkeypatch, tmp_path,
     before = hosts_file.stat()
     err = getattr(hosts, action)()
     assert err is not None and problem in err
+    assert "Keep any text of your own" in err
     assert hosts_file.read_bytes() == USER + content + AFTER
     assert (hosts_file.stat().st_ino, hosts_file.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     assert is_installed() is False
