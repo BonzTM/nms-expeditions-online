@@ -22,14 +22,14 @@ func fullListener(t *testing.T) uint16 {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := syscall.Close(fd); err != nil {
-			t.Error(err)
+		if closeErr := syscall.Close(fd); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
-	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+	if err = syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Listen(fd, 0); err != nil {
+	if err = syscall.Listen(fd, 0); err != nil {
 		t.Fatal(err)
 	}
 	name, err := syscall.Getsockname(fd)
