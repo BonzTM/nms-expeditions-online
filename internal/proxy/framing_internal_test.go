@@ -118,3 +118,23 @@ func TestConsumedSizeMustMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestFalseViewIsRefused(t *testing.T) {
+	const request, answer = "GET / HTTP/1.1\r\nHost: h\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+	r := NewReader(strings.NewReader(request))
+	kept, size, err := nextHead(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &RequestHead{head: kept, framing: framing{length: 5}, request: Request{Method: http.MethodGet, Target: "/"}}
+	if err = h.parse(r, size); !errors.Is(err, ErrFraming) {
+		t.Errorf("request: %v", err)
+	}
+	r = NewReader(strings.NewReader(answer))
+	if _, size, err = nextHead(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Response{StatusCode: http.StatusOK}).read(r, size, http.MethodGet, framing{length: 5}); !errors.Is(err, ErrFraming) {
+		t.Errorf("answer: %v", err)
+	}
+}

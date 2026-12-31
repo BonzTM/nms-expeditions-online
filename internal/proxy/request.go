@@ -116,18 +116,14 @@ func (r *Request) parseLine(line string) error {
 // names a second host, and CONNECT asks for a tunnel.
 //
 // Bytes above ASCII are not allowed by RFC 9112, but curl sends them and 1.1.x forwards
-// them. net/http decodes the escapes, so it refuses a bad one such as /100%.
+// them. url.ParseRequestURI, which net/http uses too, refuses control characters, DEL and
+// a bad escape such as /100%.
 func isTarget(method, target string) bool {
 	if target == "*" {
 		return method == http.MethodOptions
 	}
-	if method == http.MethodConnect || !strings.HasPrefix(target, "/") {
+	if method == http.MethodConnect || !strings.HasPrefix(target, "/") || strings.Contains(target, "#") {
 		return false
-	}
-	for i := range len(target) {
-		if target[i] <= ' ' || target[i] == 0x7f || target[i] == '#' {
-			return false
-		}
 	}
 	_, err := url.ParseRequestURI(target)
 	return err == nil

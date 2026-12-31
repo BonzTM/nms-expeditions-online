@@ -87,6 +87,17 @@ func TestMalformedBodyIsRefusedWithoutAnotherRead(t *testing.T) {
 	}
 }
 
+// A caller can wait again after a timeout. The old error says nothing about a later body.
+func TestReadErrorIsForgotten(t *testing.T) {
+	r := proxy.NewReader(iotest.TimeoutReader(io.MultiReader(strings.NewReader(post[:1]), strings.NewReader(post[1:]+chunked+"\r\nx\r\n"))))
+	if _, err := proxy.ReadRequestHead(r, host); !errors.Is(err, iotest.ErrTimeout) {
+		t.Fatalf("first read: %v", err)
+	}
+	if _, err := readRequest(r); !errors.Is(err, proxy.ErrBody) {
+		t.Errorf("after the timeout: %v", err)
+	}
+}
+
 func TestUpstreamStatus(t *testing.T) {
 	get := mustRequest(t, "GET / HTTP/1.1\r\n"+hostLine+"\r\n")
 	read := func(source io.Reader) error {
