@@ -15,6 +15,7 @@ from nms_expeditions_online.forwarding import (
     with_json_body,
 )
 from nms_expeditions_online.game_hosts import AUTH_HOST, STATIC_HOST
+from nms_expeditions_online.http_head import values
 
 # The game must not wait long for an answer that the proxy replaces anyway.
 SEASON_TIMEOUT = 5.0
@@ -94,9 +95,9 @@ def _answer_login(request: Request, upstream: Upstream, expedition: Expedition) 
     real = upstream.send(AUTH_HOST, request)
     if request.method == "HEAD":
         return frame(request.method, real)
-    encodings = [value for name, value in real.headers if name.lower() == "content-encoding"]
+    encoding = ",".join(values(real.headers, "content-encoding"))
     try:
-        body, old = patch_login(decode_content(real.body, ",".join(encodings)), expedition)
+        body, old = patch_login(decode_content(real.body, encoding), expedition)
     except PatchError as error:
         log(f"[WARN] The login answer (status {real.status}) is not changed: {error}.")
         return frame(request.method, real)

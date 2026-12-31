@@ -7,14 +7,15 @@ import sys
 import threading
 from collections.abc import Collection
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from nms_expeditions_online.console import log
 from nms_expeditions_online.expedition import Expedition
-from nms_expeditions_online.forwarding import InvalidRequestError, Request, Response, Upstream, UpstreamError
+from nms_expeditions_online.forwarding import Response, Upstream, UpstreamError, frame
+from nms_expeditions_online.http_head import field
 from nms_expeditions_online.interception import answer
-from nms_expeditions_online.request_reader import BadRequestError, read_body
+from nms_expeditions_online.request_reader import BadRequestError, read_request
 from nms_expeditions_online.sockets import Deadline, SocketRegistry, shut_down
 
 LOOPBACK = "127.0.0.1"
@@ -34,7 +35,7 @@ def claim_address(sock: socket.socket) -> None:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if exclusive is None else exclusive, 1)
 
 
-class LoopbackServer(ThreadingHTTPServer):
+class LoopbackServer(socketserver.ThreadingTCPServer):
     """A server on 127.0.0.1 with a thread for each connection and a limit on the connections."""
 
     allow_reuse_address = False
@@ -43,7 +44,7 @@ class LoopbackServer(ThreadingHTTPServer):
     request_queue_size = 128
     timeout = 0.1  # how fast serve() sees a stop
 
-    def __init__(self, port: int, handler: type[BaseHTTPRequestHandler]) -> None:
+    def __init__(self, port: int, handler: type[socketserver.BaseRequestHandler]) -> None:
         self.sockets = SocketRegistry()
         self.stopping = threading.Event()
         self.port = port  # with port 0 the bind sets the real one
@@ -51,9 +52,8 @@ class LoopbackServer(ThreadingHTTPServer):
         super().__init__((LOOPBACK, port), handler)
 
     def server_bind(self) -> None:
-        """Bind without the slow reverse lookup of HTTPServer."""
         claim_address(self.socket)
-        socketserver.TCPServer.server_bind(self)
+        super().server_bind()
         self.port = int(self.server_address[1])
 
     def serve(self) -> None:
@@ -156,72 +156,45 @@ def accept_only(context: ssl.SSLContext, hostnames: Collection[str]) -> None:
     context.sni_callback = check_name
 
 
-class GameHandler(BaseHTTPRequestHandler):
+class GameHandler(socketserver.StreamRequestHandler):
     """Reads each request of the game, gets its answer and sends it."""
 
-    protocol_version = "HTTP/1.1"
     timeout = CLIENT_TIMEOUT
+    disable_nagle_algorithm = True
     server: GameServer
     connection: NamedSocket
 
-    def _answer(self) -> None:
-        """Answer one request. Each failure closes the connection."""
+    def handle(self) -> None:
+        """Serve requests until the game or a failure closes the connection."""
+        while self._serve_request():
+            pass
+
+    def _serve_request(self) -> bool:
+        """Answer one request. Return whether the connection stays open."""
         host = self.connection.server_name
         upstream = self.server.upstream
         assert host is not None and upstream is not None
         try:
-            request = self._read_request()
+            received = read_request(self.rfile, self._send_continue)
+            if received is None:
+                return False
+            request, close = received
             log(f"{request.method} https://{host}{request.path}")
-            self._send(answer(host, request, upstream, self.server.expedition))
+            # One write, because the network stack delays a second small one.
+            self.wfile.write(answer(host, request, upstream, self.server.expedition).to_bytes())
+            return not close
         except BadRequestError as error:
-            self._refuse(error.status, str(error))
-        except InvalidRequestError:
-            self._refuse(HTTPStatus.BAD_REQUEST, "the request line or a header is not valid")
+            log(f"[WARN] Refused a request: {error}")
+            self.wfile.write(_failure(error.status).to_bytes())
+            self._drain()
         except UpstreamError as error:
             if not self.server.stopping.is_set():
                 log(f"[ERROR] {host}: the real server failed ({error})")
-            self.send_error(error.status)
-
-    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_TRACE = _answer
-
-    def _read_request(self) -> Request:
-        if self.request_version == "HTTP/0.9":
-            raise BadRequestError(HTTPStatus.BAD_REQUEST, "HTTP/0.9 is not supported")
-        # The parser stops at a line that is not a header and treats the rest as a body.
-        if self.headers.defects or self.headers.get_payload():
-            raise BadRequestError(HTTPStatus.BAD_REQUEST, "a header line is not valid")
-        body = read_body(self.headers, self.rfile, self._send_continue)
-        return Request(
-            method=self.command,
-            target=self.requestline.split()[1],  # self.path loses a second slash at the start
-            headers=tuple(self.headers.items()),
-            body=body,
-            chunked="Transfer-Encoding" in self.headers,
-        )
-
-    def handle_expect_100(self) -> bool:
-        """Do not ask for the body yet. _send_continue() does it after the check of its length."""
-        return True
+            self.wfile.write(frame(request.method, _failure(HTTPStatus(error.status))).to_bytes())
+        return False
 
     def _send_continue(self) -> None:
-        if self.headers.get("Expect", "").lower() == "100-continue" and self.request_version != "HTTP/1.0":
-            self.send_response_only(HTTPStatus.CONTINUE)
-            self.end_headers()
-
-    def _send(self, response: Response) -> None:
-        close = self.close_connection
-        self.send_response_only(response.status, response.reason)
-        for name, value in response.headers:
-            self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(response.body)
-        # send_header() clears this for "Connection: keep-alive", but the game asked for a close.
-        self.close_connection = self.close_connection or close
-
-    def _refuse(self, status: HTTPStatus, reason: str) -> None:
-        log(f"[WARN] Refused a request: {reason}")
-        self.send_error(status)
-        self._drain()
+        self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
 
     def _drain(self) -> None:
         """Read what the client still sends. A close with unread data would delete the refusal on its way."""
@@ -231,8 +204,16 @@ class GameHandler(BaseHTTPRequestHandler):
             while not deadline.expired and self.rfile.read1(65536):
                 pass
 
-    def log_message(self, format: str, *args: Any) -> None:
-        """Write nothing. The messages of the base class contain the query string."""
+
+def _failure(status: HTTPStatus) -> Response:
+    """Build the answer of the proxy itself."""
+    body = f"{status.value} {status.phrase}\n".encode()
+    headers = (
+        field("Content-Type", "text/plain; charset=utf-8"),
+        field("Content-Length", str(len(body))),
+        field("Connection", "close"),
+    )
+    return Response(status.value, status.phrase, headers, body)
 
 
 class RevocationServer(LoopbackServer):
@@ -244,9 +225,10 @@ class RevocationServer(LoopbackServer):
 
 
 class RevocationHandler(BaseHTTPRequestHandler):
-    """Answers each GET with the revocation list."""
+    """Answers a GET for the address of this run with the revocation list."""
 
     timeout = CRL_TIMEOUT
+    wbufsize = -1  # one write for the whole answer
     server: RevocationServer
 
     def do_GET(self) -> None:

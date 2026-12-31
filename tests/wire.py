@@ -60,3 +60,20 @@ def request(method, target, host, *headers, body=b""):
 def header(headers, name):
     """Return all values of a header."""
     return [value for key, value in headers if key.lower() == name.lower()]
+
+
+def chunked(*chunks, headers=()):
+    """Build an answer with chunk framing."""
+    head = "\r\n".join(["HTTP/1.1 200 OK", *headers, "Transfer-Encoding: chunked"]).encode()
+    return head + b"\r\n\r\n" + b"".join(b"%x\r\n%s\r\n" % (len(c), c) for c in chunks) + b"0\r\n\r\n"
+
+
+def ask(proxy, host, data, method="GET"):
+    """Send one request on a new connection."""
+    with GameClient(proxy, host) as client:
+        return client.ask(data, method)
+
+
+def problem_lines(capsys):
+    """Return the console lines that report a problem."""
+    return [line for line in capsys.readouterr().out.splitlines() if "[ERROR]" in line or "[WARN]" in line]

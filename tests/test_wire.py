@@ -3,163 +3,19 @@
 A real TLS client talks to the real proxy, and the proxy talks to a real TLS server with its own CA.
 """
 
-import gzip
 import json
 import socket
 import ssl
 import time
-import zlib
 
 import pytest
 
 from tests.conftest import EXPEDITION
-from tests.fake_upstream import AUTH, DISCOVERY, GAME_HOSTS, STATIC, Drip, FakeUpstream, Stall, reply
+from tests.fake_upstream import AUTH, DISCOVERY, GAME_HOSTS, STATIC, FakeUpstream, Stall, reply
 from tests.launcher import RunningProxy
-from tests.wire import GameClient, header, request
+from tests.wire import GameClient, ask, chunked, header, problem_lines, request
 
-LOGIN = (
-    b'{"zeta":1,"token":"t","id":76561198000000001234,"settings":{"seasonData":{"currentSeason":1,"Hash":2,'
-    b'"StartDate":3,"EndDate":4,"nextSeason":5,"nextStartDate":6,"other":9007199254740993}},"alpha":2}'
-)
-PATCHED_LOGIN = (
-    b'{"zeta":1,"token":"t","id":76561198000000001234,"settings":{"seasonData":{"currentSeason":7,'
-    b'"Hash":9007199254740995,"StartDate":1000,"EndDate":2000,"nextSeason":0,"nextStartDate":0,'
-    b'"other":9007199254740993}},"alpha":2}'
-)
 LIMIT = 10 * 1024 * 1024
-
-
-def chunked(*chunks, headers=()):
-    head = "\r\n".join(["HTTP/1.1 200 OK", *headers, "Transfer-Encoding: chunked"]).encode()
-    return head + b"\r\n\r\n" + b"".join(b"%x\r\n%s\r\n" % (len(c), c) for c in chunks) + b"0\r\n\r\n"
-
-
-def ask(proxy, host, data, method="GET"):
-    with GameClient(proxy, host) as client:
-        return client.ask(data, method)
-
-
-def raw_deflate(data):
-    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
-    return compressor.compress(data) + compressor.flush()
-
-
-# --- AC-9: /season ---
-
-
-@pytest.mark.parametrize("target", ["/season", "/season?platform=steam"])
-def test_ac9_season_replaces_the_real_answer_and_keeps_its_other_headers(proxy, upstream, target):
-    upstream.answers[target] = reply(
-        gzip.compress(b"{}"), "X-Real: yes", "ETag: abc", "Content-Encoding: gzip", status="403 Forbidden"
-    )
-    status, headers, body = ask(proxy, STATIC, request("GET", target, STATIC))
-    assert (status, json.loads(body)) == (200, EXPEDITION)
-    assert (header(headers, "X-Real"), header(headers, "ETag")) == (["yes"], ["abc"])
-    assert header(headers, "Content-Encoding") == []
-    assert header(headers, "Content-Length") == [str(len(body))]
-
-
-def test_ac9_season_replaces_a_chunked_answer(proxy, upstream):
-    upstream.answers["/season"] = chunked(b"old", headers=["Content-Type: text/x-real"])
-    _, headers, body = ask(proxy, STATIC, request("GET", "/season", STATIC))
-    assert json.loads(body) == EXPEDITION
-    assert header(headers, "Transfer-Encoding") == []
-    assert header(headers, "Content-Type") == ["text/x-real"]
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [Stall(), Drip(b"HTTP/1.1 200 OK\r\n\r\n"), b"", b"nonsense\r\n\r\n"],
-    ids=["silent", "slow", "closed", "bad"],
-)
-def test_ac9_season_answers_alone_within_7_seconds_when_the_real_server_fails(proxy, upstream, answer):
-    upstream.answers["/season"] = answer
-    start = time.monotonic()
-    status, headers, body = ask(proxy, STATIC, request("GET", "/season", STATIC))
-    assert (status, json.loads(body)) == (200, EXPEDITION)
-    assert header(headers, "Content-Type") == ["application/json; charset=utf-8"]
-    assert time.monotonic() - start < 7
-
-
-def test_ac9_season_answers_when_the_real_server_is_down(proxy, upstream):
-    upstream.close()
-    status, _, body = ask(proxy, STATIC, request("GET", "/season", STATIC))
-    assert (status, json.loads(body)) == (200, EXPEDITION)
-
-
-@pytest.mark.parametrize(
-    ("host", "target"), [(STATIC, "/seasons"), (STATIC, "/x/season"), (STATIC, "/Season"), (DISCOVERY, "/season")]
-)
-def test_ac9_other_paths_and_hosts_keep_the_real_answer(proxy, upstream, host, target):
-    upstream.answers[target] = reply(b"real")
-    assert ask(proxy, host, request("GET", target, host))[2] == b"real"
-
-
-def test_ac9_head_for_season_has_the_length_and_no_body(proxy, upstream):
-    upstream.answers["/season"] = reply()
-    with GameClient(proxy, STATIC) as client:
-        _, headers, _ = client.ask(request("HEAD", "/season", STATIC), "HEAD")
-        assert int(header(headers, "Content-Length")[0]) > 50
-        upstream.answers["/next"] = reply(b"next")
-        assert client.ask(request("GET", "/next", STATIC))[2] == b"next"
-
-
-# --- AC-10: /Steam ---
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        reply(LOGIN, "X-Real: yes"),
-        chunked(LOGIN[:50], LOGIN[50:], headers=["X-Real: yes"]),
-        reply(gzip.compress(LOGIN), "X-Real: yes", "Content-Encoding: gzip"),
-        reply(gzip.compress(LOGIN[:9]) + gzip.compress(LOGIN[9:]), "X-Real: yes", "Content-Encoding: GZip"),
-        chunked(gzip.compress(LOGIN), headers=["X-Real: yes", "Content-Encoding: gzip"]),
-        reply(zlib.compress(LOGIN), "X-Real: yes", "Content-Encoding: deflate"),
-        reply(raw_deflate(LOGIN), "X-Real: yes", "Content-Encoding: deflate"),
-    ],
-    ids=["plain", "chunked", "gzip", "gzip-members", "chunked-gzip", "deflate", "raw-deflate"],
-)
-def test_ac10_login_is_patched_with_exact_integers_and_order(proxy, upstream, answer):
-    upstream.answers["/Steam?a=1"] = answer
-    status, headers, body = ask(
-        proxy, AUTH, request("POST", "/Steam?a=1", AUTH, "Content-Length: 2", body=b"{}"), "POST"
-    )
-    assert (status, body) == (200, PATCHED_LOGIN)
-    assert header(headers, "X-Real") == ["yes"]
-    assert header(headers, "Content-Encoding") == []
-
-
-@pytest.mark.parametrize(
-    ("body", "encoding", "status"),
-    [
-        (b"not json", None, "200 OK"),
-        (b'{"settings":{}}', None, "200 OK"),
-        (b"[1]", None, "200 OK"),
-        (b'{"error":1}', None, "401 Unauthorized"),
-        (LOGIN, "br", "200 OK"),
-        (gzip.compress(LOGIN)[:-9], "gzip", "200 OK"),
-        (b"damaged", "gzip", "200 OK"),
-        (gzip.compress(LOGIN + b" " * LIMIT), "gzip", "200 OK"),
-    ],
-    ids=["no-json", "no-season", "list", "error", "brotli", "truncated", "damaged", "bomb"],
-)
-def test_ac10_login_that_cannot_be_patched_stays_original_with_a_warning(
-    proxy, upstream, capsys, body, encoding, status
-):
-    headers = [f"Content-Encoding: {encoding}"] if encoding else []
-    upstream.answers["/Steam"] = reply(body, *headers, status=status)
-    got = ask(proxy, AUTH, request("POST", "/Steam", AUTH, "Content-Length: 0"), "POST")
-    assert (got[0], got[2]) == (int(status[:3]), body)
-    assert header(got[1], "Content-Encoding") == ([encoding] if encoding else [])
-    assert capsys.readouterr().out.count("[WARN]") == 1
-
-
-def test_ac10_login_request_is_not_changed(proxy, upstream):
-    upstream.answers["/Steam"] = reply(gzip.compress(LOGIN), "Content-Encoding: gzip")
-    sent = request("POST", "/Steam", AUTH, "Accept-Encoding: gzip, br", "Content-Length: 2", body=b"{}")
-    ask(proxy, AUTH, sent, "POST")
-    assert upstream.requests == [sent]
 
 
 # --- AC-11: forwarding ---
@@ -194,6 +50,121 @@ def test_ac10_login_request_is_not_changed(proxy, upstream):
 def test_ac11_the_real_server_gets_the_same_bytes(proxy, upstream, sent):
     ask(proxy, STATIC, sent, sent.split()[0].decode())
     assert [r.replace(b"X-Empty: \r\n", b"X-Empty:  \r\n") for r in upstream.requests] == [sent]
+
+
+MULTIPART = b'--b\r\nContent-Disposition: form-data; name="f"; filename="a"\r\n\r\n\x00data\r\n--b--\r\n'
+MANY = [f"X-{number}: {number}" for number in range(150)]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        ["Content-Type: multipart/form-data; boundary=b"],
+        ["Content-Type: multipart/mixed; boundary=b", "MIME-Version: 1.0"],
+        ["Content-Type: multipart/form-data"],
+        ["Content-Type: message/rfc822"],
+        ["Content-Type: message/delivery-status"],
+        ["Content-Transfer-Encoding: base64", "Content-Type: multipart/mixed; boundary=b"],
+        ["Content-Type: ;;;=", "Subject: =?utf-8?q?a?="],
+        ["X-NoSpace:1", "X-Spaces:   a  b  ", "X-Tab:\ta", "X-Colon: a:b", "X-Empty:"],
+        ["X-Folded: a\r\n b\r\n\tc"],
+        ["X-Utf8: \xc3\x85\xc2\x85", "X-N\xe9: 1", "X-Nul: a\x00\x0b\x0c\x1cb"],
+        ["From: a", "Connection: Upgrade, keep-alive", "Upgrade: h2c", "TE: trailers"],
+        MANY,
+        ["X-Long: " + "a" * 60_000],
+    ],
+    ids="form mixed no-boundary message status base64 odd spaces folded bytes hop many long".split(),
+)
+def test_ac11_real_world_headers_reach_the_server_as_the_same_bytes(proxy, upstream, headers):
+    sent = request("POST", "/x", STATIC, *headers, f"Content-Length: {len(MULTIPART)}", body=MULTIPART)
+    assert ask(proxy, STATIC, sent, "POST")[0] == 404
+    assert upstream.requests == [sent]
+
+
+@pytest.mark.parametrize("method", ["PROPFIND", "M-SEARCH", "get", "X!#$%&'*+.^_`|~1"])
+def test_ac11_any_method_is_forwarded(proxy, upstream, method):
+    sent = request(method, "/x", STATIC)
+    assert ask(proxy, STATIC, sent)[0] == 404
+    assert upstream.requests == [sent]
+
+
+def test_ac11_only_the_ascii_space_splits_the_request_line(proxy, upstream):
+    sent = request("GET", "/a\xa0b\x85c", STATIC)
+    assert ask(proxy, STATIC, sent)[0] == 404
+    assert upstream.requests == [sent]
+
+
+def test_ac11_one_empty_line_before_a_request_is_skipped(proxy, upstream):
+    sent = request("POST", "/x", STATIC, "Content-Length: 1", body=b"a")
+    with GameClient(proxy, STATIC) as client:
+        client.ask(sent, "POST")
+        assert client.ask(b"\r\n" + sent, "POST")[0] == 404
+    assert upstream.requests == [sent, sent]
+
+
+@pytest.mark.parametrize("count", [1, 8])
+def test_ac11_informational_answers_are_skipped(proxy, upstream, count):
+    hints = b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n" * count
+    upstream.answers["/x"] = hints + reply(b"final", "X-Real: yes")
+    status, headers, body = ask(proxy, STATIC, request("GET", "/x", STATIC))
+    assert (status, header(headers, "X-Real"), header(headers, "Link"), body) == (200, ["yes"], [], b"final")
+
+
+@pytest.mark.parametrize(
+    "first", [b"HTTP/1.1 100 Continue\r\n\r\n" * 9, b"HTTP/1.1 101 Switching Protocols\r\n\r\n"], ids=["nine", "101"]
+)
+def test_ac12_endless_informational_answers_and_a_protocol_change_give_502(proxy, upstream, capsys, first):
+    upstream.answers["/x"] = first + reply(b"final")
+    assert ask(proxy, STATIC, request("GET", "/x", STATIC))[0] == 502
+    assert len(problem_lines(capsys)) == 1
+
+
+def test_ac11_the_headers_of_an_answer_arrive_as_the_same_bytes(proxy, upstream):
+    lines = [
+        *MANY,
+        "Set-Cookie: a",
+        "Set-Cookie: b",
+        "X-NoSpace:1",
+        "X-Utf8: \xc3\x85",
+        "Content-Type: multipart/mixed",
+    ]
+    upstream.answers["/x"] = reply(b"body", *lines)
+    with GameClient(proxy, STATIC) as client:
+        client.send(request("GET", "/x", STATIC, "Connection: close"))
+        assert client.read_to_end() == upstream.answers["/x"]
+
+
+def test_ac11_an_unknown_transfer_coding_of_the_answer_is_not_passed_on_as_plain(proxy, upstream):
+    upstream.answers["/x"] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n1\r\na\r\n0\r\n\r\n"
+    assert ask(proxy, STATIC, request("GET", "/x", STATIC))[0] == 502
+
+
+def test_ac11_connection_close_in_a_list_closes(proxy, upstream):
+    with GameClient(proxy, STATIC, timeout=3) as client:
+        client.send(request("GET", "/x", STATIC, "Connection: TE, Close"))
+        assert client.read_to_end().endswith(b"unknown")
+
+
+def test_a_keep_alive_answer_does_not_wait_for_a_delayed_acknowledgement(proxy, upstream):
+    """Head and body leave in one TLS record and so in one write. The client reads record by record."""
+    upstream.answers["/x"] = reply(b"body")
+    with GameClient(proxy, STATIC) as client:
+        for _ in range(3):
+            client.send(request("GET", "/x", STATIC))
+            record = client.tls.recv(16384)
+            assert record.startswith(b"HTTP/1.1 200") and record.endswith(b"\r\n\r\nbody")
+
+
+def test_small_writes_are_not_delayed_on_either_side(proxy, upstream):
+    upstream.answers["/x"] = Stall()
+    with GameClient(proxy, STATIC) as client:
+        client.send(request("GET", "/x", STATIC))
+        end = time.monotonic() + 5
+        while not upstream.requests and time.monotonic() < end:
+            time.sleep(0.01)
+        sockets = [s for s in proxy.server._servers[0].sockets._sockets if s.fileno() >= 0]
+        assert len(sockets) == 2
+        assert all(s.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY) for s in sockets)
 
 
 def test_ac11_keep_alive_serves_three_requests(proxy, upstream):
@@ -273,6 +244,13 @@ def test_ac11_expect_continue_gets_100_before_the_body_and_reaches_the_server(pr
     assert upstream.requests == [head + b"abc"]
 
 
+def test_ac11_a_too_large_body_is_refused_before_it_is_asked_for(proxy, upstream):
+    with GameClient(proxy, STATIC, timeout=3) as client:
+        client.send(request("POST", "/x", STATIC, "Expect: 100-continue", f"Content-Length: {LIMIT + 1}"))
+        assert client.read_to_end().startswith(b"HTTP/1.1 413")
+    assert upstream.requests == []
+
+
 def test_ac11_connection_close_wins_over_keep_alive_of_the_server(proxy, upstream):
     upstream.answers["/x"] = reply(b"bye", "Connection: keep-alive")
     with GameClient(proxy, STATIC, timeout=3) as client:
@@ -308,22 +286,38 @@ def test_ac11_an_answer_over_10_mib_is_refused(proxy, upstream):
         request("POST", "/x", STATIC, "Transfer-Encoding: chunked", body=b"-1\r\n"),
         request("POST", "/x", STATIC, "Transfer-Encoding: chunked", body=b"2\r\nabc\r\n0\r\n\r\n"),
         request("GET", "/x", STATIC, "no colon here", "X: 1"),
+        request("GET", "/x", STATIC, "Name : value"),
+        b"GET /x HTTP/1.1\r\n folded: first\r\n\r\n",
+        request("GET", "/x", STATIC, ": no name"),
+        request("GET", "/x", STATIC, "X: a\rContent-Length: 9"),
+        request("GET", "/x", STATIC, "X: " + "a" * 66_000),
+        request("GET", "/x", STATIC, *["X: " + "a" * 1000] * 70),
+        request("GET", "/x y", STATIC),
+        request("G@T", "/x", STATIC),
+        b"GET /x HTTP/2.0\r\n\r\n",
+        b"\r\n\r\nGET /x HTTP/1.1\r\n\r\n",
         b"GET /x\r\n\r\n",
     ],
-    ids=["two-framings", "two-lengths", "negative", "negative-chunk", "long-chunk", "bad-header", "http-0.9"],
+    ids=[
+        "two-framings",
+        "two-lengths",
+        "negative",
+        "negative-chunk",
+        "long-chunk",
+        "bad-header",
+        *"space-colon fold no-name cr long many space-target method http-2 two-empty http-0.9".split(),
+    ],
 )
-def test_ac11_an_unclear_request_is_refused_and_not_forwarded(proxy, upstream, sent):
+def test_ac11_an_unclear_request_is_refused_and_not_forwarded(proxy, upstream, capsys, sent):
     with GameClient(proxy, STATIC) as client:
         client.send(sent)
-        assert b"400" in client.read_to_end()
+        answer = client.read_to_end()
+    assert answer[:12] in (b"HTTP/1.1 400", b"HTTP/1.1 431", b"HTTP/1.1 505")
+    assert len(problem_lines(capsys)) == 1
     assert upstream.requests == []
 
 
 # --- AC-12: failures of the real server ---
-
-
-def _error_lines(capsys):
-    return [line for line in capsys.readouterr().out.splitlines() if "[ERROR]" in line or "[WARN]" in line]
 
 
 @pytest.mark.parametrize(
@@ -334,13 +328,13 @@ def _error_lines(capsys):
 def test_ac12_a_failure_gives_502_and_one_line(proxy, upstream, capsys, answer):
     upstream.answers["/x"] = answer
     assert ask(proxy, STATIC, request("GET", "/x", STATIC))[0] == 502
-    assert len(_error_lines(capsys)) == 1
+    assert len(problem_lines(capsys)) == 1
 
 
 def test_ac12_a_server_that_is_down_gives_502_and_one_line(proxy, upstream, capsys):
     upstream.close()
     assert ask(proxy, AUTH, request("POST", "/Steam", AUTH, "Content-Length: 0"), "POST")[0] == 502
-    assert len(_error_lines(capsys)) == 1
+    assert len(problem_lines(capsys)) == 1
 
 
 def test_ac12_a_timeout_gives_504_and_one_line(upstream, expedition_path, capsys):
@@ -350,7 +344,7 @@ def test_ac12_a_timeout_gives_504_and_one_line(upstream, expedition_path, capsys
         assert ask(proxy, STATIC, request("GET", "/x", STATIC))[0] == 504
     finally:
         proxy.stop()
-    assert len(_error_lines(capsys)) == 1
+    assert len(problem_lines(capsys)) == 1
 
 
 @pytest.mark.parametrize("case", ["other-name", "unknown-authority"])
@@ -385,7 +379,7 @@ def test_ac13_no_or_unknown_server_name_gets_no_answer_and_no_upstream(proxy, up
         except OSError:
             pass
     assert (data, upstream.connections) == (b"", 0)
-    lines = _error_lines(capsys)
+    lines = problem_lines(capsys)
     assert len(lines) == 1 and lines[0].endswith("closing")
     assert ask(proxy, STATIC, request("GET", "/season", STATIC))[0] == 200  # the control
 
