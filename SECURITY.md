@@ -21,7 +21,7 @@ Please wait with a public description until a fix is released. One person mainta
 
 - The key of the root certificate is kept after the start, or is written to disk
 - The root certificate is valid for a name other than the four game servers, or for more than 48 hours
-- The root certificate stays in the Windows Root store after a normal stop, or after the next start or uninstall that follows a crash
+- The root certificate stays in the Windows Root store after a normal stop, or after the next run of the proxy or uninstall that follows a crash
 - The proxy accepts connections from another computer
 - The proxy connects to a game server without a valid certificate
 - The proxy intercepts traffic for a host other than the four game servers

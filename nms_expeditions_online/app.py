@@ -221,7 +221,10 @@ class App:
             say("  Stop the proxy and fix the problems above.")
         else:
             say("  Self-test passed: /season returns your expedition.")
-            say("  Launch No Man's Sky and enjoy your expedition.")
+            if result.warnings:
+                say("  But a real server has a problem. If the game shows no expedition, try again later.")
+            else:
+                say("  Launch No Man's Sky and enjoy your expedition.")
         say(LINE)
 
     def _stop_proxy(self) -> None:
@@ -242,7 +245,7 @@ class App:
 def _hosts_status() -> str:
     if hosts.is_installed():
         return "INSTALLED"
-    return "DAMAGED, select 3" if hosts.has_leftover_redirects() else "Not installed"
+    return "DAMAGED, select 1" if hosts.has_leftover_redirects() else "Not installed"
 
 
 def _describe(expedition: Expedition) -> str:

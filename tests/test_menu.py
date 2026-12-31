@@ -507,7 +507,8 @@ def test_ac18_an_upstream_failure_is_a_separate_warning(launch, upstream):
     program = launch()
     program.start_proxy()
     assert "WARNING: The real servers do not answer" in program.output
-    assert "enjoy your expedition" in program.output and "PROBLEM" not in program.output
+    assert "try again later" in program.output and "PROBLEM" not in program.output
+    assert "enjoy your expedition" not in program.output
 
 
 # --- AC-2 to AC-4 in the menu, and AC-19 ---
@@ -519,7 +520,7 @@ def test_ac3_a_damaged_block_is_named_by_the_menu_and_by_uninstall(launch):
     program.wait_for("Choice: ")
     (launch.state / "hosts").write_text(damaged)
     program.type("9\n")
-    program.wait_for("DAMAGED, select 3")
+    program.wait_for("DAMAGED, select 1")
     program.wait_for("Choice: ")
     program.type("3\nuninstall\n")
     program.wait_for("END marker is missing")

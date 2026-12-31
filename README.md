@@ -29,6 +29,7 @@ You download the file of an old expedition. This tool then runs a small proxy on
 
 Read this list first.
 
+- **This version was tested with stand-ins for the game servers, not with the game itself.** Please [tell us](https://github.com/BonzTM/nms-expeditions-online/issues) if something does not work.
 - **You need the Steam version of the game.** The GOG, Microsoft Store and Game Pass versions are not supported. The tool changes only the Steam login answer.
 - **Back up your saves.** Close the game. Then copy the whole `NMS` folder to a safe place:
   - Windows: `%APPDATA%\HelloGames\NMS`. Paste this into the address bar of File Explorer.
@@ -215,11 +216,12 @@ The tool shows the reason. The file must contain JSON and a whole number with th
 
 Another program uses the network port that the proxy needs. A web server is a common reason, for example IIS, Apache or nginx. Some VPN programs use it too.
 
-1. Find the program.
+1. On Windows, close No Man's Sky if it is open, and run the proxy again. An old connection of the game can keep the port busy.
+2. Find the program.
    - Windows, in a terminal as administrator: `netstat -abno -p TCP`. Look for `:443` with the state `LISTENING`.
    - Linux: `sudo ss -ltnp 'sport = :443'`
-2. Close the program.
-3. Run the proxy again.
+3. Close the program.
+4. Run the proxy again.
 
 ### The tool cannot find the addresses of the game servers
 
@@ -232,7 +234,7 @@ The tool asks the DNS servers 8.8.8.8 (Google) and then 1.1.1.1 (Cloudflare) dir
 
 Windows did not accept the temporary certificate.
 
-- Start the tool again, and select **Yes** when Windows asks for administrator rights.
+- Stop the proxy, and run it again.
 - Look for a message of your antivirus about `certutil`.
 
 ### The self-test says that a redirect does not work
@@ -246,7 +248,7 @@ The computer does not use the entries in the hosts file.
 
 ### The self-test warns about the real servers
 
-The proxy works, but it got no good answer from the Hello Games servers. Your expedition is still available. Other online functions can fail. Check your internet connection, and try again later.
+The proxy works, but at least one Hello Games server gave no good answer. The proxy still has your expedition file. But without the login server (`merged-nms-auth`), the game cannot log in and may not show the expedition. Check your internet connection, and try again later.
 
 ### The tool reports a damaged block in the hosts file
 
@@ -340,7 +342,7 @@ A normal root certificate can stand for every website. This one is limited:
 - The tool does not keep the key of the root certificate after the start. The key is necessary to create more certificates.
 - The tool removes the certificate when you press Enter, press Ctrl+C or close the window.
 
-A crash, a power failure, or a Windows shutdown or sign-out while the proxy runs can leave the certificate on the computer. The next start and the uninstall remove it. To remove it yourself, use one of these ways:
+A crash, a power failure, or a Windows shutdown or sign-out while the proxy runs can leave the certificate on the computer. The next run of the proxy (`2`) and the uninstall (`3`) remove it. To remove it yourself, use one of these ways:
 
 - Open a terminal as administrator and run:
 
