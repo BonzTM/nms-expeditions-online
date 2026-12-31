@@ -25,6 +25,30 @@ func listenShared(ctx context.Context, address string) (net.Listener, error) {
 	return config.Listen(ctx, "tcp4", address)
 }
 
+// isExclusive reads the option back. Wine shares no port in any case, so it cannot show
+// the effect of the option.
+func isExclusive(t *testing.T, listener net.Listener) bool {
+	t.Helper()
+	tcp, ok := listener.(*net.TCPListener)
+	if !ok {
+		t.Fatalf("listener = %T", listener)
+	}
+	socket, err := tcp.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const exclusiveAddrUse = -5 // SO_EXCLUSIVEADDRUSE
+	value := 0
+	var failure error
+	err = socket.Control(func(handle uintptr) {
+		value, failure = syscall.GetsockoptInt(syscall.Handle(handle), syscall.SOL_SOCKET, exclusiveAddrUse)
+	})
+	if err != nil || failure != nil {
+		t.Fatal(err, failure)
+	}
+	return value != 0
+}
+
 // Another program must not take the connections of the game while the proxy runs.
 func TestNobodyCanShareThePort(t *testing.T) {
 	own, err := session.ThisSystem().Listen(t.Context(), freePort(t))
@@ -32,6 +56,9 @@ func TestNobodyCanShareThePort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer own.Close()
+	if !isExclusive(t, own) {
+		t.Error("the port is not exclusive")
+	}
 	port := netip.MustParseAddrPort(own.Addr().String()).Port()
 	if other, err := listenShared(t.Context(), own.Addr().String()); err == nil {
 		_ = other.Close()

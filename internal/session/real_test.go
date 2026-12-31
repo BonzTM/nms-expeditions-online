@@ -201,7 +201,7 @@ func TestPortOfAnotherProgram(t *testing.T) {
 			}
 			port := netip.MustParseAddrPort(other.Addr().String()).Port()
 			requireListenError(t, port)
-			if err := other.Close(); err != nil {
+			if err = other.Close(); err != nil {
 				t.Fatal(err)
 			}
 			own, err := session.ThisSystem().Listen(t.Context(), port) // the control

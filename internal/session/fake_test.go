@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/BonzTM/nms-expeditions-online/internal/core"
@@ -54,6 +53,7 @@ type computer struct {
 	events []string
 	fail   map[string]error
 	block  map[string]chan struct{}
+	slow   map[string]time.Duration
 
 	ports   map[uint16]bool
 	store   map[string]bool
@@ -64,7 +64,7 @@ type computer struct {
 // newComputer has a CA of a crash in the store.
 func newComputer() *computer {
 	return &computer{
-		fail: map[string]error{}, block: map[string]chan struct{}{},
+		fail: map[string]error{}, block: map[string]chan struct{}{}, slow: map[string]time.Duration{},
 		ports: map[uint16]bool{}, store: map[string]bool{"CA of a crash": true}, servers: map[string]bool{},
 	}
 }
@@ -79,8 +79,9 @@ func (c *computer) session(windows bool) *session.Session {
 func (c *computer) do(step string) error {
 	c.mu.Lock()
 	c.events = append(c.events, step)
-	wait := c.block[step]
+	wait, pause := c.block[step], c.slow[step]
 	c.mu.Unlock()
+	time.Sleep(pause)
 	if wait != nil {
 		<-wait
 	}
@@ -283,12 +284,6 @@ func expedition(t *testing.T) core.Expedition {
 	return parsed
 }
 
-// inBubble runs the test in fake time. The bubble fails when a goroutine is left.
-func inBubble(t *testing.T, test func(t *testing.T)) {
-	t.Helper()
-	synctest.Test(t, test)
-}
-
 func mustStart(t *testing.T, s *session.Session) {
 	t.Helper()
 	if err := s.Start(t.Context(), expedition(t)); err != nil {
@@ -303,8 +298,23 @@ func mustStop(t *testing.T, s *session.Session) {
 	}
 }
 
-// requireProblem returns the error for more checks.
-func requireProblem(t *testing.T, err error, want session.Problem) *session.Error {
+func problemOf(err error) session.Problem {
+	if failure, ok := errors.AsType[*session.Error](err); ok {
+		return failure.Problem
+	}
+	return 0
+}
+
+// requireProblem can run in any goroutine of a test.
+func requireProblem(t *testing.T, err error, want session.Problem) {
+	t.Helper()
+	if problemOf(err) != want {
+		t.Errorf("error = %v, want the problem %d", err, want)
+	}
+}
+
+// failureOf returns the error for more checks.
+func failureOf(t *testing.T, err error, want session.Problem) *session.Error {
 	t.Helper()
 	failure, ok := errors.AsType[*session.Error](err)
 	if !ok || failure.Problem != want {

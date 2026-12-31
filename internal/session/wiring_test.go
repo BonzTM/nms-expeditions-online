@@ -19,7 +19,6 @@ import (
 	"github.com/BonzTM/nms-expeditions-online/internal/identity"
 	"github.com/BonzTM/nms-expeditions-online/internal/proxy"
 	"github.com/BonzTM/nms-expeditions-online/internal/session"
-	"github.com/BonzTM/nms-expeditions-online/internal/truststore"
 )
 
 // These adapters connect the real packages, as cmd does.
@@ -32,26 +31,6 @@ func certify(now time.Time) (*session.Certificates, error) {
 	return &session.Certificates{
 		Server: made.Server, CA: made.CA, RevocationList: made.RevocationList, RevocationPath: made.RevocationPath,
 	}, nil
-}
-
-type storeAdapter struct{ store truststore.Store }
-
-func (a storeAdapter) Add(ca []byte) error { return a.store.Add(ca) }
-
-func (a storeAdapter) Remove(ca []byte) ([]string, error) {
-	return commandsOf(a.store.Remove(truststore.ThumbprintOf(ca)))
-}
-
-func (a storeAdapter) RemoveLeftovers() ([]string, error) {
-	return commandsOf(a.store.RemoveLeftovers())
-}
-
-func commandsOf(result truststore.Result, err error) ([]string, error) {
-	var commands []string
-	for _, thumbprint := range result.Remaining {
-		commands = append(commands, thumbprint.RemovalCommand())
-	}
-	return commands, err
 }
 
 type proxyAdapter struct {

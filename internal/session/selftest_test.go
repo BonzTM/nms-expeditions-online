@@ -194,7 +194,7 @@ func (slowChecks) Check(ctx context.Context, _ session.Upstream, _ string) error
 }
 
 func TestSelfTestHasALimit(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		// The CA of the fake is no certificate, so /season fails before it uses the network.
 		system := session.System{Listen: c.listen, Roots: c.roots}

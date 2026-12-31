@@ -359,7 +359,7 @@ func testNoBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	console := &lines{}
-	failure := requireProblem(t, programSession(console).Start(t.Context(), expedition(t)), session.ProblemNoRoots)
+	failure := failureOf(t, programSession(console).Start(t.Context(), expedition(t)), session.ProblemNoRoots)
 	if !strings.Contains(failure.Message(), "ca-certificates") {
 		t.Errorf("message = %s", failure.Message())
 	}
@@ -380,7 +380,7 @@ func testSilentDNS(t *testing.T) {
 	startDNS(t, false)
 	startServers(t)
 	started := time.Now()
-	failure := requireProblem(t, programSession(&lines{}).Start(t.Context(), expedition(t)), session.ProblemAddresses)
+	failure := failureOf(t, programSession(&lines{}).Start(t.Context(), expedition(t)), session.ProblemAddresses)
 	if took := time.Since(started); took > 15*time.Second {
 		t.Errorf("the start took %v", took)
 	}

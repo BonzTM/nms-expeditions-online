@@ -14,7 +14,7 @@ import (
 )
 
 func TestOrderOfStartAndStop(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		mustStart(t, s)
@@ -34,7 +34,7 @@ func TestOrderOfStartAndStop(t *testing.T) {
 }
 
 func TestNoRevocationListOutsideWindows(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(false)
 		mustStart(t, s)
@@ -56,11 +56,11 @@ func TestFailureAtEachStep(t *testing.T) {
 	}
 	for i, step := range startSteps() {
 		t.Run(step, func(t *testing.T) {
-			inBubble(t, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
 				c := newComputer()
 				s := c.session(true)
 				c.plan(step, errPlanned)
-				failure := requireProblem(t, s.Start(t.Context(), expedition(t)), problems[step])
+				failure := failureOf(t, s.Start(t.Context(), expedition(t)), problems[step])
 				if !errors.Is(failure, errPlanned) || failure.Cleanup != nil {
 					t.Errorf("error = %v, cleanup = %v", failure, failure.Cleanup)
 				}
@@ -104,7 +104,7 @@ func TestInterruptedStart(t *testing.T) {
 	for name, interrupt := range interrupts {
 		for i, step := range startSteps() {
 			t.Run(name+" during "+step, func(t *testing.T) {
-				inBubble(t, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
 					c := newComputer()
 					delete(c.store, "CA of a crash")
 					s := c.session(true)
@@ -132,7 +132,7 @@ func TestInterruptedStart(t *testing.T) {
 }
 
 func TestStopInOtherStates(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		mustStop(t, s) // nothing ran
@@ -155,7 +155,7 @@ func TestStopInOtherStates(t *testing.T) {
 }
 
 func TestStartWhileRunning(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		mustStart(t, s)
@@ -171,7 +171,7 @@ func TestStartWhileRunning(t *testing.T) {
 // The context is for the start. Its end later must not close the connections before the
 // CA is gone.
 func TestContextEndsAfterTheStart(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -190,7 +190,7 @@ func TestContextEndsAfterTheStart(t *testing.T) {
 }
 
 func TestStartWithAnEndedContext(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -203,13 +203,13 @@ func TestStartWithAnEndedContext(t *testing.T) {
 
 // AC-16: the player gets the command, the ports close anyway, and the next Stop tries again.
 func TestFailedRemoval(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		mustStart(t, s)
 		c.plan(stepRemove, errPlanned)
 		for _, err := range stopFromMany(s) {
-			failure := requireProblem(t, err, session.ProblemRemoval)
+			failure := failureOf(t, err, session.ProblemRemoval)
 			if !errors.Is(err, errPlanned) || !strings.Contains(failure.Message(), manualCommand+"CA 1") {
 				t.Errorf("message = %s", failure.Message())
 			}
@@ -227,7 +227,7 @@ func TestFailedRemoval(t *testing.T) {
 // The CA that stayed is not forgotten when the next start fails before it removes leftovers.
 func TestStartAfterAFailedRemoval(t *testing.T) {
 	for _, step := range []string{stepListen, ""} {
-		inBubble(t, func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
 			c := newComputer()
 			s := c.session(true)
 			mustStart(t, s)
@@ -250,12 +250,12 @@ func TestStartAfterAFailedRemoval(t *testing.T) {
 }
 
 func TestFailedStartAndFailedRemoval(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		c.plan(stepAdd, errPlanned)
 		c.plan(stepRemove, errPlanned)
-		failure := requireProblem(t, s.Start(t.Context(), expedition(t)), session.ProblemTrust)
+		failure := failureOf(t, s.Start(t.Context(), expedition(t)), session.ProblemTrust)
 		if failure.Cleanup == nil || !strings.Contains(failure.Message(), manualCommand+"CA 1") {
 			t.Errorf("message = %s", failure.Message())
 		}
@@ -266,7 +266,7 @@ func TestFailedStartAndFailedRemoval(t *testing.T) {
 }
 
 func TestConnectionThatDoesNotEnd(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		mustStart(t, s)
@@ -284,7 +284,7 @@ func TestConnectionThatDoesNotEnd(t *testing.T) {
 // Windows gives a closed console 5 seconds.
 func TestStopHasALimit(t *testing.T) {
 	for _, step := range []string{stepRemove, stepStopGame} {
-		inBubble(t, func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
 			c := newComputer()
 			s := c.session(true)
 			mustStart(t, s)
@@ -302,18 +302,18 @@ func TestStopHasALimit(t *testing.T) {
 	}
 }
 
-// Both servers can need their two seconds. Together they must fit into the limit.
+// Each server can need two seconds. Together they must not need four.
 func TestServersStopAtTheSameTime(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		mustStart(t, s)
-		for _, step := range []string{stepStopGame, stepStopCRL} {
-			release := c.hold(step)
-			time.AfterFunc(2*time.Second, release)
-		}
-		c.takeEvents()
+		c.slow[stepStopGame], c.slow[stepStopCRL] = 2*time.Second, 2*time.Second
+		started := time.Now()
 		mustStop(t, s)
+		if took := time.Since(started); took != 2*time.Second {
+			t.Errorf("Stop took %v", took)
+		}
 		c.requireClean(t)
 	})
 }
@@ -330,11 +330,11 @@ const closeTheGame = "close the game first"
 func TestBusyPort(t *testing.T) {
 	for name, windows := range map[string]bool{"Windows": true, "Linux": false} {
 		t.Run(name, func(t *testing.T) {
-			inBubble(t, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
 				c := newComputer()
 				c.plan(stepListen, errBusy)
 				took, err := startIn(t, c.session(windows))
-				message := requireProblem(t, err, session.ProblemPortBusy).Message()
+				message := failureOf(t, err, session.ProblemPortBusy).Message()
 				if !strings.Contains(message, "Port 443 is already in use") || strings.Contains(message, closeTheGame) != windows {
 					t.Errorf("message = %s", message)
 				}
@@ -351,11 +351,11 @@ func TestBusyPort(t *testing.T) {
 
 // An uninstall has its own call. The CA of a crash goes, and a running proxy keeps its CA.
 func TestRemoveLeftovers(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		c.plan(stepLeftovers, errPlanned)
-		failure := requireProblem(t, s.RemoveLeftovers(), session.ProblemLeftover)
+		failure := failureOf(t, s.RemoveLeftovers(), session.ProblemLeftover)
 		if !strings.Contains(failure.Message(), manualCommand+"leftover") {
 			t.Errorf("message = %s", failure.Message())
 		}
@@ -379,7 +379,7 @@ func TestRemoveLeftovers(t *testing.T) {
 }
 
 func TestStartGetsThePortLater(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		c := newComputer()
 		s := c.session(true)
 		c.plan(stepListen, errBusy)
