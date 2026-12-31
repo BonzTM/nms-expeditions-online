@@ -77,6 +77,24 @@ func TestLongLine(t *testing.T) {
 	})
 }
 
+// The start of a long line can look like an answer that nobody gave.
+func TestLongLineIsNoAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := launch(t, setup{files: oneFile})
+		p.enter("1")
+		p.enter("y" + strings.Repeat(" ", 4200) + "no")
+		if p.hosts.installs != 0 {
+			t.Error("the long line installed")
+		}
+		p.write("4" + strings.Repeat(" ", 5000)) // without a line end
+		p.closeInput()
+		p.expectEnd(nil)
+		if got := strings.Count(p.output(), "Choice: "); got != 3 {
+			t.Errorf("%d questions, want 3", got)
+		}
+	})
+}
+
 func TestOtherAnswersChangeNothing(t *testing.T) {
 	for name, test := range map[string]struct {
 		installed bool

@@ -44,7 +44,7 @@ func TestReport(t *testing.T) {
 	}{
 		"good":    {console.Report{}, []string{"\n" + line + "\n  Proxy is running!\n" + good, ready}, "FAILED"},
 		"problem": {console.Report{Problems: []string{"DNS: wrong\nRestart"}}, []string{"\n  PROBLEM: DNS: wrong\n    Restart\n", bad, ready}, "enjoy"},
-		"warning": {console.Report{Warnings: []string{"no answer"}}, []string{"\n  WARNING: no answer\n", later, ready}, "enjoy"},
+		"warning": {console.Report{Warning: "no answer"}, []string{"\n  WARNING: no answer\n", later, ready}, "enjoy"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -103,8 +103,8 @@ func TestWaysToStop(t *testing.T) {
 					switch {
 					case way.ends != nil:
 						p.expectEnd(way.ends)
-						if tail := p.output()[p.seen:]; strings.Contains(tail, pause) || strings.Contains(tail, "Choice") {
-							t.Errorf("a question after the signal: %q", tail)
+						if tail := p.output()[p.seen:]; strings.Contains(tail, pause) || strings.Contains(tail, "NMS Expeditions Online") {
+							t.Errorf("a question or a menu after the signal: %q", tail)
 						}
 					case name == "end of input":
 						p.expectEnd(nil)
@@ -268,4 +268,48 @@ func TestSignalBeforeAQuestion(t *testing.T) {
 			t.Errorf("calls = %q", p.proxy.calls)
 		}
 	})
+}
+
+// A Ctrl+C that comes before the start must not leave a start that begins after the stop.
+func TestInterruptBeforeTheStart(t *testing.T) {
+	for range 100 {
+		synctest.Test(t, func(t *testing.T) {
+			p := launch(t, setup{files: oneFile, installed: true})
+			p.hosts.whenReadable = func() { p.interrupt <- os.Interrupt }
+			p.hosts.readTakes = time.Millisecond // so the start can begin after the stop
+			p.enter("2")
+			time.Sleep(time.Second)
+			if p.expect(pause); p.proxy.isRunning() {
+				t.Error("the proxy runs after the stop")
+			}
+		})
+	}
+}
+
+// The end of the input or a Ctrl+C can win against the signal that came with it. The exit
+// code still belongs to the signal.
+func TestSignalWithAnotherEnd(t *testing.T) {
+	ends := map[string]func(p *program){
+		"end of input": func(p *program) { p.closeInput() },
+		"Ctrl+C":       func(p *program) { p.interrupt <- os.Interrupt },
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := launch(t, setup{files: oneFile})
+				release := p.window.block() // the program ends slowly
+				end(p)
+				if name == "end of input" {
+					release()
+					time.Sleep(100 * time.Millisecond) // the signal comes last
+				}
+				synctest.Wait()
+				p.terminate <- syscall.SIGHUP
+				if name != "end of input" {
+					release()
+				}
+				p.expectEnd(syscall.SIGHUP)
+			})
+		})
+	}
 }

@@ -20,12 +20,12 @@ type Proxy interface {
 	RemoveLeftovers() error
 }
 
-// Report is the result of the self-test. Each entry is a text for the player.
+// Report is the result of the self-test, as texts for the player.
 type Report struct {
 	// Problems stop the game from getting the expedition.
 	Problems []string
-	// Warnings are about the real servers.
-	Warnings []string
+	// Warning is about the real servers. It is empty when they answer.
+	Warning string
 }
 
 func (m *Menu) run() {
@@ -50,13 +50,13 @@ func (m *Menu) makeHostsReadable() {
 // runProxy runs the proxy until Enter, the end of the input or a signal. It stops it in
 // each case, also after a failed start.
 func (m *Menu) runProxy(expedition core.Expedition) {
-	m.out.say("Starting proxy server...\n\nLoaded expedition: SeasonId=" + expedition.SeasonID.String())
+	m.out.say("Starting proxy server...\n\nLoaded expedition: SeasonId=" + oneLine(expedition.SeasonID.String()))
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	why := m.startAndWait(ctx, expedition)
 	if why == interrupted {
 		m.out.say("")
 	}
+	cancel() // first, because the start can still be about to begin, and Stop does not see it then
 	m.stopProxy()
 	m.remindOfRedirects()
 	m.prompts.forgetInterrupt()
@@ -101,8 +101,8 @@ func (m *Menu) showReport(report Report) {
 	for _, problem := range report.Problems {
 		m.out.say("\n  PROBLEM: " + indent(problem))
 	}
-	for _, warning := range report.Warnings {
-		m.out.say("\n  WARNING: " + indent(warning))
+	if report.Warning != "" {
+		m.out.say("\n  WARNING: " + indent(report.Warning))
 	}
 	m.out.say("\n" + separator + "\n  Proxy is running!\n" + verdict(report) + "\n" + separator)
 }
@@ -113,7 +113,7 @@ func verdict(report Report) string {
 	case len(report.Problems) > 0:
 		return "  The self-test FAILED. The game will probably not get the expedition.\n" +
 			"  Stop the proxy and fix the problems above."
-	case len(report.Warnings) > 0:
+	case report.Warning != "":
 		return passed + "  But a real server has a problem. If the game shows no expedition, try again later."
 	default:
 		return passed + "  Launch No Man's Sky and enjoy your expedition."

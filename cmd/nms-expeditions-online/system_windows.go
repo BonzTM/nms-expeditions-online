@@ -51,8 +51,9 @@ func watchSignals() (console.Signals, error) {
 	return console.Signals{Interrupt: interrupt, Terminate: terminate}, nil
 }
 
-// isClosedWindow is also true at the end of the session of the user. Nothing else sends
-// SIGTERM on Windows.
+// isClosedWindow is true for a closed console, the only SIGTERM that this program gets on
+// Windows. A sign-out or a shutdown does not reach it: Windows ends the program without a
+// message, and the CA stays until the next run or uninstall, as in 1.1.3.
 func isClosedWindow(signal os.Signal) bool { return signal == syscall.SIGTERM }
 
 // keyboard returns the console, or the pipe of another program.

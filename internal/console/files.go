@@ -23,7 +23,7 @@ type file struct {
 }
 
 func (f file) String() string {
-	return fmt.Sprintf("%s (SeasonId=%s)", nameOf(f.path), f.expedition.SeasonID)
+	return fmt.Sprintf("%s (SeasonId=%s)", nameOf(f.path), oneLine(f.expedition.SeasonID.String()))
 }
 
 type refusal struct {

@@ -75,6 +75,7 @@ func (m *Menu) Run() os.Signal {
 	m.remindOfRedirects()
 	m.out.say("Goodbye!")
 	m.out.finish()
+	m.prompts.awaitLateSignal()
 	return m.prompts.terminated
 }
 
