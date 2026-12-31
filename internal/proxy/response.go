@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"net/http"
@@ -32,7 +31,7 @@ type Response struct {
 // one. No other line changes. Read nothing more from the connection afterwards.
 //
 // Every error is an *UpstreamError.
-func ReadResponse(r *bufio.Reader, request *Request) (*Response, error) {
+func ReadResponse(r *Reader, request *Request) (*Response, error) {
 	response, err := readFinalResponse(r, request)
 	if err != nil {
 		return nil, &UpstreamError{Err: err}
@@ -40,7 +39,7 @@ func ReadResponse(r *bufio.Reader, request *Request) (*Response, error) {
 	return response, nil
 }
 
-func readFinalResponse(r *bufio.Reader, request *Request) (*Response, error) {
+func readFinalResponse(r *Reader, request *Request) (*Response, error) {
 	for range MaxInformational + 1 {
 		response, err := readAnyResponse(r, request)
 		if errors.Is(err, io.EOF) {
@@ -60,7 +59,7 @@ func readFinalResponse(r *bufio.Reader, request *Request) (*Response, error) {
 }
 
 // readAnyResponse reads one answer, final or informational.
-func readAnyResponse(r *bufio.Reader, request *Request) (*Response, error) {
+func readAnyResponse(r *Reader, request *Request) (*Response, error) {
 	h, size, err := nextHead(r)
 	if err != nil {
 		return nil, err
@@ -114,9 +113,9 @@ func parseStatusLine(line string) (status int, version string, err error) {
 
 // read lets net/http read the same head from source, and proves that it consumed the same
 // bytes and understood the same message. Then it reads the body.
-func (r *Response) read(source *bufio.Reader, size int, method string, f framing) error {
+func (r *Response) read(source *Reader, size int, method string, f framing) error {
 	before := source.Buffered()
-	parsed, err := http.ReadResponse(source, &http.Request{Method: method})
+	parsed, err := http.ReadResponse(source.Reader, &http.Request{Method: method})
 	if err != nil || before-source.Buffered() != size || !r.agrees(parsed, method, f) {
 		return ErrFraming
 	}
@@ -129,7 +128,7 @@ func (r *Response) read(source *bufio.Reader, size int, method string, f framing
 		if !f.chunked && f.length < 0 {
 			r.addLength()
 			// The body now ends without the connection, so only the lines can end it (AC-11).
-			r.Close = parsed.ProtoMinor == 0 && parsed.Close || r.head.asksForClose()
+			r.Close = parsed.ProtoMinor == 0 || r.head.asksForClose()
 		}
 	}
 	return parsed.Body.Close() // the body is at its end, so this reads nothing

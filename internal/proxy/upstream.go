@@ -97,6 +97,7 @@ func (u *Upstream) exchange(ctx context.Context, host string, request *Request, 
 		return nil, upstreamFailure(ctx, err)
 	}
 	defer closeQuietly(conn)
+	// This is the total limit. timedConn knows only the limit of one step.
 	defer context.AfterFunc(ctx, func() { closeQuietly(conn) })()
 	err = send(conn, request)
 	request.Body = nil
@@ -141,6 +142,5 @@ func (u *Upstream) connect(ctx context.Context, host string) (*upstreamConn, err
 		closeQuietly(raw)
 		return nil, err
 	}
-	end, _ := ctx.Deadline() // zero without one, and that is what timedConn expects
-	return &upstreamConn{timedConn{Conn: secure, step: step, end: end}, raw}, nil
+	return &upstreamConn{timedConn{Conn: secure, step: step}, raw}, nil
 }

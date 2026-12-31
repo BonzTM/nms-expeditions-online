@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"net"
@@ -10,10 +9,10 @@ import (
 // readBody reads a body that net/http framed from r, up to the limit. It does not close
 // the body: Close reads the rest of a body that is too large. The error of net/http has no
 // type, and its text can quote the message, so only an error of the connection stays.
-func readBody(r *bufio.Reader, body io.Reader) ([]byte, error) {
+func readBody(r *Reader, body io.Reader) ([]byte, error) {
 	content, err := io.ReadAll(io.LimitReader(body, MaxBodyBytes+1))
 	if err != nil {
-		if err = lastReadError(r); err == nil {
+		if err = r.lastReadError(); err == nil {
 			return nil, ErrBody
 		}
 		return nil, fmt.Errorf("proxy: read a body: %w", err)

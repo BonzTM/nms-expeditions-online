@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -48,7 +47,7 @@ type framing struct {
 
 // peekHead returns the next head with its empty line, and leaves it in r. It never asks
 // for more than the head needs, and it refuses a forbidden byte as soon as it arrives.
-func peekHead(r *bufio.Reader) ([]byte, error) {
+func peekHead(r *Reader) ([]byte, error) {
 	for scanned := 0; scanned < MaxHeadBytes; {
 		window, err := r.Peek(min(max(scanned+1, r.Buffered()), MaxHeadBytes))
 		if err != nil {
@@ -89,7 +88,7 @@ func checkByte(window []byte, i int) error {
 }
 
 // nextHead returns the next head and its size. Its bytes stay in r.
-func nextHead(r *bufio.Reader) (h head, size int, err error) {
+func nextHead(r *Reader) (h head, size int, err error) {
 	raw, err := peekHead(r)
 	if err != nil {
 		return head{}, 0, err
