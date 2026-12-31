@@ -46,6 +46,7 @@ func FuzzRequest(f *testing.F) {
 		post + "Transfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n",
 		post + "X: 1\r\n folded\r\n\r\n",
 		post + "Content-Length : 3\r\n\r\nabc",
+		"\r\n" + post + "Content-Length: 2\r\n\r\n\r\n\r\n\r\nGET /\xc3\xa9 HTTP/1.1\r\n" + hostLine + "\r\n\r\n",
 		"GET / HTTP/1.1\n" + hostLine + "X: \x00\r\r\n\r\n",
 	} {
 		f.Add([]byte(seed))
@@ -68,13 +69,21 @@ func FuzzRequest(f *testing.F) {
 			if written(t, slowly) != out || slowly.Close != req.Close {
 				t.Fatal("the result depends on the size of the reads")
 			}
-			checkRequest(t, raw[start:end], []byte(out), req)
+			checkRequest(t, withoutEmptyLines(raw[start:end]), []byte(out), req)
 			if req.Close {
 				return
 			}
 			start = end
 		}
 	})
+}
+
+// withoutEmptyLines drops the at most two empty lines that may come before a request.
+func withoutEmptyLines(raw []byte) []byte {
+	for range 2 {
+		raw = bytes.TrimPrefix(raw, []byte("\r\n"))
+	}
+	return raw
 }
 
 // checkRequest compares the received bytes, the written bytes, and what net/http reads

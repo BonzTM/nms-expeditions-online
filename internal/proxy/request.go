@@ -43,6 +43,9 @@ type Request struct {
 // The error is io.EOF when the client closed the connection between two requests. After
 // every error the connection must close, with the answer that ClientStatus names.
 func ReadRequestHead(r *bufio.Reader, serverName string) (*RequestHead, error) {
+	if err := skipEmptyLines(r); err != nil {
+		return nil, err
+	}
 	h, size, err := nextHead(r)
 	if err != nil {
 		return nil, err
@@ -64,6 +67,35 @@ func ReadRequestHead(r *bufio.Reader, serverName string) (*RequestHead, error) {
 	return received, nil
 }
 
+// maxEmptyLines is the number of empty lines that a client may send before a request.
+const maxEmptyLines = 2
+
+// skipEmptyLines implements the robustness rule of RFC 9112 section 2.2: old clients send
+// a line end after the body of a POST. It drops only complete line ends in front of a
+// request line, so no byte of a request can disappear. They are not part of the kept head.
+func skipEmptyLines(r *bufio.Reader) error {
+	for range maxEmptyLines {
+		first, err := r.Peek(1)
+		if err != nil {
+			return peekError(err, len(first))
+		}
+		if first[0] != '\r' {
+			return nil
+		}
+		pair, err := r.Peek(2)
+		if err != nil {
+			return peekError(err, len(pair))
+		}
+		if pair[1] != '\n' {
+			return ErrLineBreak
+		}
+		if _, err := r.Discard(2); err != nil {
+			return peekError(err, len(pair))
+		}
+	}
+	return nil
+}
+
 func (r *Request) parseLine(line string) error {
 	method, rest, _ := strings.Cut(line, " ")
 	target, version, found := strings.Cut(rest, " ")
@@ -82,6 +114,9 @@ func (r *Request) parseLine(line string) error {
 
 // isTarget accepts the forms that a client sends to an origin server. The absolute form
 // names a second host, and CONNECT asks for a tunnel.
+//
+// Bytes above ASCII are not allowed by RFC 9112, but curl sends them and 1.1.x forwards
+// them. net/http decodes the escapes, so it refuses a bad one such as /100%.
 func isTarget(method, target string) bool {
 	if target == "*" {
 		return method == http.MethodOptions
@@ -90,7 +125,7 @@ func isTarget(method, target string) bool {
 		return false
 	}
 	for i := range len(target) {
-		if target[i] <= ' ' || target[i] >= 0x7f || target[i] == '#' {
+		if target[i] <= ' ' || target[i] == 0x7f || target[i] == '#' {
 			return false
 		}
 	}
@@ -132,20 +167,23 @@ func (h *RequestHead) parse(r *bufio.Reader, size int) error {
 	if err != nil {
 		return ErrFraming
 	}
-	length := h.framing.length
-	if !h.framing.chunked {
-		length = max(length, 0) // a request without a length has no body
-	}
-	same := before-r.Buffered() == size &&
-		parsed.Method == h.request.Method &&
-		parsed.RequestURI == h.request.Target &&
-		parsed.Host == h.head.values("host")[0] &&
-		h.framing.matches(parsed.TransferEncoding, parsed.ContentLength, length)
-	if !same {
+	if before-r.Buffered() != size || !h.agrees(parsed) {
 		return ErrFraming
 	}
 	h.parsed = parsed
 	return nil
+}
+
+// agrees compares the kept lines with what net/http understood.
+func (h *RequestHead) agrees(parsed *http.Request) bool {
+	length := h.framing.length
+	if !h.framing.chunked {
+		length = max(length, 0) // a request without a length has no body
+	}
+	return parsed.Method == h.request.Method &&
+		parsed.RequestURI == h.request.Target &&
+		parsed.Host == h.head.values("host")[0] &&
+		h.framing.matches(parsed.TransferEncoding, parsed.ContentLength, length)
 }
 
 // matches compares the kept lines with what net/http found.

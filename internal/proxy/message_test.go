@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -97,7 +98,10 @@ func TestReadRequestHeadRefuses(t *testing.T) {
 		{"foreign port", get("Host: " + host + ":444\r\n"), proxy.ErrHost},
 		{"Host with a longer name", get("Host: " + host + ".example.com\r\n"), proxy.ErrHost},
 		{"long s in Host", get("Host: merged-nm\u017f-auth.nomanssky.com\r\n"), proxy.ErrHost},
-		{"empty line first", "\r\n" + get(hostLine), proxy.ErrStartLine},
+		{"three empty lines first", "\r\n\r\n\r\n" + get(hostLine), proxy.ErrStartLine},
+		{"LF first", "\n" + get(hostLine), proxy.ErrLineBreak},
+		{"CR first", "\r" + get(hostLine), proxy.ErrLineBreak},
+		{"space first", " \r\n" + get(hostLine), proxy.ErrFieldName},
 		{"two parts", line("GET /a"), proxy.ErrStartLine},
 		{"two spaces", line("GET  /a HTTP/1.1"), proxy.ErrVersion},
 		{"space in the target", line("GET /a b HTTP/1.1"), proxy.ErrVersion},
@@ -111,7 +115,10 @@ func TestReadRequestHeadRefuses(t *testing.T) {
 		{"star without OPTIONS", line("GET * HTTP/1.1"), proxy.ErrTarget},
 		{"fragment", line("GET /a#b HTTP/1.1"), proxy.ErrTarget},
 		{"bad escape", line("GET /%zz HTTP/1.1"), proxy.ErrTarget},
-		{"bytes above ASCII", line("GET /\xc3\xa9 HTTP/1.1"), proxy.ErrTarget},
+		{"percent sign alone", line("GET /100% HTTP/1.1"), proxy.ErrTarget},
+		{"DEL in the target", line("GET /\x7f HTTP/1.1"), proxy.ErrTarget},
+		{"control character in the target", line("GET /\x1b HTTP/1.1"), proxy.ErrTarget},
+		{"tab in the target", line("GET /\t HTTP/1.1"), proxy.ErrTarget},
 		{"forbidden trailer name", get(hostLine + chunked + "Trailer: Content-Length\r\n"), proxy.ErrFraming},
 		{"length over the limit", get(hostLine + "Content-Length: 10485761\r\n"), proxy.ErrBodyTooLarge},
 		{"length over 64 bits", get(hostLine + "Content-Length: 18446744073709551619\r\n"), proxy.ErrBodyTooLarge},
@@ -207,6 +214,7 @@ func TestRequestKeepsItsBytes(t *testing.T) {
 		"GET /a?b=%20c HTTP/1.1\r\n" + odd + hostLine + "\r\n",
 		"GET / HTTP/1.0\r\nhOST:" + strings.ToUpper(host) + ":443\r\n\r\n",
 		"OPTIONS * HTTP/1.1\r\n" + hostLine + "\r\n",
+		"GET /caf\xc3\xa9/\x80\xff?q=\xe9 HTTP/1.1\r\n" + hostLine + "\r\n",
 		post + odd + "cOntent-length: 003\r\n\r\na\x00\n",
 		post + "tRansfer-encoding:  CHUNKED \r\n" + odd + "\r\n3\r\nabc\r\n0\r\n\r\n",
 		post + chunked + "\r\n0\r\n\r\n",
@@ -386,5 +394,31 @@ func TestContinueIsNotSentWithoutNeed(t *testing.T) {
 		if _, err := head.ReadBody(&client); err != nil || client.Len() != 0 {
 			t.Errorf("%q: sent %q, %v", raw, client.String(), err)
 		}
+	}
+}
+
+// RFC 9112 section 2.2. The empty lines go nowhere, and the bytes after them are still
+// read as requests of their own.
+func TestEmptyLinesBeforeARequest(t *testing.T) {
+	first := post + "Content-Length: 1\r\n\r\na"
+	second := "GET /b HTTP/1.1\r\n" + hostLine + "\r\n"
+	r := proxy.NewReader(iotest.OneByteReader(strings.NewReader("\r\n" + first + "\r\n\r\n" + second + second + "\r\n")))
+	for _, want := range []string{first, second, second} {
+		req, err := readRequest(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := written(t, req); got != want {
+			t.Errorf("wrote %q\nwant  %q", got, want)
+		}
+	}
+	if _, err := readRequest(r); !errors.Is(err, io.EOF) {
+		t.Errorf("an empty line and the end of the connection: %v", err)
+	}
+	if _, err := readRequest(proxy.NewReader(strings.NewReader("\r"))); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("half an empty line: %v", err)
+	}
+	if _, err := readRequest(proxy.NewReader(iotest.ErrReader(os.ErrDeadlineExceeded))); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("a silent client: %v", err)
 	}
 }
