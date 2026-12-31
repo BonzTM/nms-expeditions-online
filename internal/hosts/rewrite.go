@@ -17,10 +17,10 @@ type openFile interface {
 // rewrite changes an existing file in place. Nobody else can write it meanwhile on
 // Windows. If it fails, the original content is back, or the error is errNotRestored.
 //
-// It writes only from the first byte that differs. An install appends the block, so a
-// crash leaves the old lines untouched. An uninstall moves the lines after the block to
-// the front and cuts the end last, so each of these bytes is in the file at any moment.
-// Only the renewal of an incomplete block with lines after it does not have this property.
+// It writes only from the first byte that differs. An added block goes to the end, so an
+// interruption leaves the old lines untouched. A removal moves the lines after the block
+// to the front and cuts the end last, so each of their bytes is in the file at any moment.
+// A line that is longer than the removed block can be in two parts then.
 func rewrite(file openFile, original, content []byte) error {
 	if err := requireContent(file, original); err != nil {
 		return err
@@ -48,8 +48,13 @@ func requireContent(file io.ReaderAt, want []byte) error {
 	return nil
 }
 
+// overwrite has the moved lines on the disk before it cuts the end. Otherwise, the disk
+// could cut first.
 func overwrite(file openFile, start int, content []byte) error {
 	if _, err := file.WriteAt(content[start:], int64(start)); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
 		return err
 	}
 	if err := file.Truncate(int64(len(content))); err != nil {

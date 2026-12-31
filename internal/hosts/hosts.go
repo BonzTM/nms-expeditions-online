@@ -80,16 +80,28 @@ func statusOf(content []byte) Status {
 	return status
 }
 
-// Install adds the redirects, or renews an incomplete block. It also does what
-// MakeReadable does.
+// Install adds the redirects at the end, or moves an incomplete block there. It also does
+// what MakeReadable does.
+//
+// The removal and the addition are two writes. One write would move the lines after the
+// block to the back, and a power loss could then lose some of them.
 func (f *File) Install(ctx context.Context) (Result, error) {
-	result, err := f.change(ctx, func(content []byte) ([]byte, error) {
-		return hostsblock.Add(content, systemNewline)
-	})
+	result, err := f.change(ctx, removeStaleBlock, addBlock)
 	if err != nil {
 		return result, err
 	}
 	return result, f.MakeReadable()
+}
+
+func addBlock(content []byte) ([]byte, error) { return hostsblock.Add(content, systemNewline) }
+
+// removeStaleBlock keeps a block that an install would not change.
+func removeStaleBlock(content []byte) ([]byte, error) {
+	renewed, err := addBlock(content)
+	if err != nil || bytes.Equal(renewed, content) {
+		return content, err
+	}
+	return hostsblock.Remove(content)
 }
 
 // Uninstall removes the block, does what MakeReadable does, and reads the file again. It
@@ -102,7 +114,8 @@ func (f *File) Uninstall(ctx context.Context) (Result, error) {
 	if err = f.MakeReadable(); err != nil {
 		return result, err
 	}
-	content, err := f.read(ctx)
+	// The change is done, so a cancellation must not make it look failed.
+	content, err := f.read(context.WithoutCancel(ctx))
 	if err != nil {
 		return result, f.failure(err)
 	}
@@ -122,26 +135,39 @@ func (f *File) MakeReadable() error {
 	return nil
 }
 
-func (f *File) change(ctx context.Context, edit func([]byte) ([]byte, error)) (Result, error) {
+// change does one write for each edit that has an effect. After the first one, a
+// cancellation no longer stops it.
+func (f *File) change(ctx context.Context, edits ...func([]byte) ([]byte, error)) (result Result, err error) {
+	for _, edit := range edits {
+		changed, stepErr := f.changeOnce(ctx, edit)
+		if stepErr != nil {
+			err = f.failure(stepErr)
+			break
+		}
+		if changed {
+			result.Changed = true
+			ctx = context.WithoutCancel(ctx) //nolint:fatcontext // at most one layer for each edit
+		}
+	}
+	if result.Changed {
+		result.Warning = f.afterChange(ctx, f.path)
+	}
+	return result, err
+}
+
+func (f *File) changeOnce(ctx context.Context, edit func([]byte) ([]byte, error)) (bool, error) {
 	original, err := f.read(ctx)
 	if err != nil {
-		return Result{}, f.failure(err)
+		return false, err
 	}
 	content, err := edit(original)
-	if err != nil {
-		return Result{}, f.failure(err)
-	}
-	if bytes.Equal(content, original) {
-		return Result{}, nil
+	if err != nil || bytes.Equal(content, original) {
+		return false, err
 	}
 	if len(content) > maxBytes {
-		return Result{}, f.failure(errTooLarge) // the uninstall could not read it
+		return false, errTooLarge // the uninstall could not read it
 	}
-	if err := f.write(ctx, f.path, original, content); err != nil {
-		return Result{}, f.failure(err)
-	}
-	// The change is done, so a cancellation must not skip its last step.
-	return Result{Changed: true, Warning: f.afterChange(context.WithoutCancel(ctx), f.path)}, nil
+	return true, f.write(ctx, f.path, original, content)
 }
 
 func (f *File) read(ctx context.Context) (content []byte, err error) {

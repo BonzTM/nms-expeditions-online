@@ -3,43 +3,49 @@ package hosts
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
-	"unsafe"
 )
 
 // maxAttributeBytes is XATTR_LIST_MAX and XATTR_SIZE_MAX of the kernel, so no list and no
 // value is larger.
 const maxAttributeBytes = 64 << 10
 
+const accessACL = "system.posix_acl_access"
+
 // copyAttributes copies the extended attributes, such as the SELinux label and the ACL.
 // A file system or a policy can refuse a single one. cp and 1.1.x ignore that too.
 func copyAttributes(to, from *os.File) error {
-	buffer := make([]byte, maxAttributeBytes)
-	size, err := attributeCall(syscall.SYS_FLISTXATTR, from, nil, buffer)
-	if err != nil {
-		return ignoreRefusal("flistxattr", err)
+	target, source := descriptorPath(to), descriptorPath(from)
+	// The new file can have an ACL from the folder, with rights that the old one never gave.
+	err := syscall.Removexattr(target, accessACL)
+	if err != nil && !errors.Is(err, syscall.ENODATA) && !errors.Is(err, syscall.ENOTSUP) {
+		return os.NewSyscallError("removexattr", err)
 	}
-	names := strings.FieldsFunc(string(buffer[:size]), func(r rune) bool { return r == 0 })
-	for _, name := range names {
-		if err := copyAttribute(to, from, name, buffer); err != nil {
+	buffer := make([]byte, maxAttributeBytes)
+	size, err := syscall.Listxattr(source, buffer)
+	if err != nil {
+		return ignoreRefusal("listxattr", err)
+	}
+	for name := range strings.SplitSeq(string(buffer[:size]), "\x00") {
+		if name == "" {
+			continue // the end of the list
+		}
+		if size, err = syscall.Getxattr(source, name, buffer); err == nil {
+			err = syscall.Setxattr(target, name, buffer[:size], 0)
+		}
+		if err = ignoreRefusal("copy "+name, err); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func copyAttribute(to, from *os.File, name string, buffer []byte) error {
-	terminated, err := syscall.BytePtrFromString(name)
-	if err != nil {
-		return err
-	}
-	size, err := attributeCall(syscall.SYS_FGETXATTR, from, terminated, buffer)
-	if err != nil {
-		return ignoreRefusal("fgetxattr", err)
-	}
-	_, err = attributeCall(syscall.SYS_FSETXATTR, to, terminated, buffer[:size])
-	return ignoreRefusal("fsetxattr", err)
+// descriptorPath names the open file itself, so nobody can swap it. The syscall package
+// has these calls only with a path.
+func descriptorPath(file *os.File) string {
+	return "/proc/self/fd/" + strconv.Itoa(int(file.Fd()))
 }
 
 func ignoreRefusal(call string, err error) error {
@@ -49,22 +55,4 @@ func ignoreRefusal(call string, err error) error {
 		}
 	}
 	return os.NewSyscallError(call, err)
-}
-
-// attributeCall does one of the three calls. The syscall package has them only with a
-// path, and a path can be swapped. A list has no name.
-func attributeCall(call uintptr, file *os.File, name *byte, value []byte) (int, error) {
-	// An empty value has no first byte, and SliceData is valid for it.
-	address, length := unsafe.Pointer(unsafe.SliceData(value)), uintptr(len(value))
-	var size uintptr
-	var errno syscall.Errno
-	if name == nil {
-		size, _, errno = syscall.Syscall(call, file.Fd(), uintptr(address), length)
-	} else {
-		size, _, errno = syscall.Syscall6(call, file.Fd(), uintptr(unsafe.Pointer(name)), uintptr(address), length, 0, 0)
-	}
-	if errno != 0 {
-		return 0, errno
-	}
-	return int(size), nil
 }

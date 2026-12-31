@@ -3,6 +3,7 @@ package hosts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -246,15 +247,136 @@ func TestRetryIsBounded(t *testing.T) {
 	})
 }
 
-// It clears the DNS cache of the computer, which Windows fills again.
+// mapFile maps the file like a scanner and returns the function that ends it. The file
+// handle is closed, so only the mapping is in the way.
+func mapFile(t *testing.T, path string) func() {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := windows.CreateFile(name, windows.GENERIC_READ, 7, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapping, err := windows.CreateFileMapping(file, nil, windows.PAGE_READONLY, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := windows.MapViewOfFile(mapping, windows.FILE_MAP_READ, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, handle := range []windows.Handle{mapping, file} {
+		if err := windows.CloseHandle(handle); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		if err := windows.UnmapViewOfFile(view); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestAC5MappedFileIsBusy(t *testing.T) {
+	content := user + block + after
+	file := newFile(t, content)
+	unmap := mapFile(t, file.path)
+	start := time.Now()
+	_, err := file.Uninstall(t.Context())
+	waited := time.Since(start)
+	unmap()
+	requireProblem(t, err, ProblemBusy)
+	if waited < time.Second || waited > 10*time.Second {
+		t.Errorf("waited %v", waited)
+	}
+	requireText(t, file, content)
+}
+
+func TestAC5ShortMappingIsWaitedFor(t *testing.T) {
+	file := newFile(t, user+block+after)
+	unmap := mapFile(t, file.path)
+	done := make(chan struct{})
+	time.AfterFunc(300*time.Millisecond, func() { defer close(done); unmap() })
+	must(t, (*File).Uninstall, file)
+	<-done
+	requireText(t, file, user+after)
+}
+
+func TestDamagedFileIsNotRetried(t *testing.T) {
+	attempts := 0
+	damaged := fmt.Errorf("%w: %w", errNotRestored, windows.ERROR_USER_MAPPED_FILE)
+	err := retryWhileBusy(t.Context(), func() error { attempts++; return damaged })
+	if attempts != 1 || problemOf(err) != ProblemNotRestored {
+		t.Errorf("%d attempts: %v", attempts, err)
+	}
+}
+
+func TestAC5SystemErrors(t *testing.T) {
+	for errno, want := range map[error]Problem{
+		windows.ERROR_DISK_FULL: ProblemDiskFull, windows.ERROR_HANDLE_DISK_FULL: ProblemDiskFull,
+		windows.ERROR_WRITE_PROTECT: ProblemReadOnlyFilesystem, windows.ERROR_USER_MAPPED_FILE: ProblemBusy,
+		windows.ERROR_ACCESS_DENIED: ProblemPermission, windows.ERROR_CRC: ProblemOther,
+	} {
+		if got := problemOf(&os.PathError{Op: "write", Err: errno}); got != want {
+			t.Errorf("%v: problem = %d, want %d", errno, got, want)
+		}
+	}
+}
+
+const hangVariable = "NMS_TEST_HANG"
+
+// TestMain is also the program that never ends.
+func TestMain(m *testing.M) {
+	if os.Getenv(hangVariable) != "" {
+		time.Sleep(time.Minute)
+	}
+	os.Exit(m.Run())
+}
+
+func TestHangingProgramIsKilled(t *testing.T) {
+	t.Setenv(hangVariable, "1")
+	start := time.Now()
+	err := run(t.Context(), 500*time.Millisecond, os.Args[0], "-test.run=^$")
+	if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited < 500*time.Millisecond || waited > 10*time.Second {
+		t.Errorf("after %v: %v", waited, err)
+	}
+}
+
+// It clears the DNS cache of the computer, which Windows fills again. Wine fails here,
+// because its ipconfig does not know /flushdns.
 func TestDNSCacheIsCleared(t *testing.T) {
-	t.Setenv("SystemRoot", `X:\planted`)
+	program, err := systemPath("ipconfig.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), flushTimeout, program, "/flushdns"); err != nil {
+		t.Error(err)
+	}
 	if err := afterChange(t.Context(), ""); err != nil {
 		t.Error(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := afterChange(ctx, ""); err == nil {
-		t.Error("a canceled command gives no error")
+}
+
+func TestErrorIsKeptUnlessTheServiceIsOff(t *testing.T) {
+	failed := errors.New("failed")
+	if err := unlessOff(failed, "RpcSs"); !errors.Is(err, failed) {
+		t.Errorf("the service runs: %v", err)
+	}
+	if err := unlessOff(failed, "nms-no-such-service"); err != nil {
+		t.Errorf("the service is missing: %v", err)
+	}
+}
+
+func TestServiceThatIsOff(t *testing.T) {
+	if state, err := serviceState("RpcSs"); err != nil || state != windows.SERVICE_RUNNING || isOff(state, err) {
+		t.Errorf("RpcSs: state %d, %v", state, err)
+	}
+	if state, err := serviceState("nms-no-such-service"); !isOff(state, err) {
+		t.Errorf("a missing service: state %d, %v", state, err)
+	}
+	if !isOff(windows.SERVICE_STOPPED, nil) || isOff(windows.SERVICE_STOPPED, windows.ERROR_ACCESS_DENIED) {
+		t.Error("a stopped service is off, and an unknown state is not")
 	}
 }

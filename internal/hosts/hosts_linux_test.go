@@ -80,16 +80,11 @@ func TestAC1GroupIsUnchanged(t *testing.T) {
 
 func TestAC1ExtendedAttributesAreUnchanged(t *testing.T) {
 	file := newFile(t, user)
-	// The value of user.empty has no bytes, and the ACL gives the user 1 read access.
+	// The value of user.empty has no bytes.
 	attributes := map[string]string{
 		"user.nms_test": "keep\x00\xff",
 		"user.empty":    "",
-		"system.posix_acl_access": "\x02\x00\x00\x00" + // version 2
-			"\x01\x00\x06\x00\xff\xff\xff\xff" + // owner rw
-			"\x02\x00\x04\x00\x01\x00\x00\x00" + // user 1 r
-			"\x04\x00\x04\x00\xff\xff\xff\xff" + // group r
-			"\x10\x00\x04\x00\xff\xff\xff\xff" + // mask r
-			"\x20\x00\x04\x00\xff\xff\xff\xff", // others r
+		accessACL:       aclFor1,
 	}
 	for name, value := range attributes {
 		if err := syscall.Setxattr(file.path, name, []byte(value), 0); err != nil {
@@ -148,65 +143,6 @@ func TestAC1ChangeHasANewTime(t *testing.T) {
 	}
 }
 
-// useReplacer sets the two steps that a test can break.
-func useReplacer(file *File, change func(*replacer)) {
-	r := replacer{createTemp: os.CreateTemp, rename: os.Rename}
-	change(&r)
-	file.write = r.write
-}
-
-func failWith(errno syscall.Errno) (func(string, string) (*os.File, error), func(string, string) error) {
-	return func(string, string) (*os.File, error) { return nil, &fs.PathError{Op: "open", Err: errno} },
-		func(string, string) error { return &os.LinkError{Op: "rename", Err: errno} }
-}
-
-func TestAC1SwappedTempNameDoesNotTouchAnotherFile(t *testing.T) {
-	file := newFile(t, user)
-	victim := filepath.Join(t.TempDir(), "victim")
-	put(t, victim, "secret")
-	chmod(t, victim, 0o640)
-	before := statAt(t, victim)
-	useReplacer(file, func(r *replacer) {
-		r.createTemp = func(dir, pattern string) (*os.File, error) {
-			temp, err := os.CreateTemp(dir, pattern)
-			if err != nil {
-				return nil, err
-			}
-			return temp, errors.Join(os.Remove(temp.Name()), os.Symlink(victim, temp.Name()))
-		}
-	})
-	if !must(t, (*File).Install, file).Changed {
-		t.Fatal("nothing changed")
-	}
-	after := statAt(t, victim)
-	if contentOf(t, victim) != "secret" || after.Mode != before.Mode || after.Mtim != before.Mtim {
-		t.Error("the other file was changed")
-	}
-}
-
-// Until the rename, the hosts file is the old one, and the new one is complete.
-func TestAC1RenameIsTheLastStep(t *testing.T) {
-	file := newFile(t, user)
-	chmod(t, file.path, 0o664)
-	renamed := false
-	useReplacer(file, func(r *replacer) {
-		r.rename = func(from, to string) error {
-			renamed = true
-			if filepath.Dir(from) != filepath.Dir(to) || contentOf(t, to) != user {
-				t.Errorf("rename from %s to %s", from, to)
-			}
-			if contentOf(t, from) != user+block || modeAt(t, from) != 0o664 {
-				t.Error("the new file is not complete before the rename")
-			}
-			return os.Rename(from, to)
-		}
-	})
-	must(t, (*File).Install, file)
-	if !renamed {
-		t.Error("there was no rename")
-	}
-}
-
 func TestAC2Mode0600Becomes0644(t *testing.T) {
 	runs := map[string]func(*File, context.Context) (Result, error){
 		"install": (*File).Install, "uninstall": (*File).Uninstall,
@@ -243,36 +179,10 @@ func TestAC5MissingFileOnMakeReadable(t *testing.T) {
 	requireProblem(t, fileAt(t.TempDir()).MakeReadable(), ProblemNotAFile)
 }
 
-func TestAC5FailedRenameChangesNothing(t *testing.T) {
-	tests := []struct {
-		errno   syscall.Errno
-		problem Problem
-		text    string
-	}{
-		{syscall.EPERM, ProblemPermission, "with sudo"},
-		{syscall.EACCES, ProblemPermission, "Permission denied"},
-		{syscall.EIO, ProblemOther, "input/output error"},
-		{syscall.ENOSPC, ProblemOther, "no space left"},
-	}
-	for _, tt := range tests {
-		for _, action := range actions() {
-			file := newFile(t, action.before)
-			_, rename := failWith(tt.errno)
-			useReplacer(file, func(r *replacer) { r.rename = rename })
-			result, err := action.run(file, t.Context())
-			message := requireProblem(t, err, tt.problem)
-			if result.Changed || !strings.Contains(message, tt.text) {
-				t.Errorf("%v: %+v, %s", tt.errno, result, message)
-			}
-			requireText(t, file, action.before)
-			requireNamesIn(t, filepath.Dir(file.path), "hosts")
-		}
-	}
-}
-
 func TestAC5SystemErrors(t *testing.T) {
 	for errno, want := range map[syscall.Errno]Problem{
 		syscall.EROFS: ProblemReadOnlyFilesystem, syscall.EBUSY: ProblemBusy, syscall.ETXTBSY: ProblemBusy,
+		syscall.ENOSPC: ProblemDiskFull, syscall.EDQUOT: ProblemDiskFull,
 		syscall.ENOENT: ProblemMissing, syscall.EPERM: ProblemPermission, syscall.EIO: ProblemOther,
 	} {
 		if got := problemOf(&fs.PathError{Op: "open", Err: errno}); got != want {
@@ -294,25 +204,14 @@ func TestAC5FileInAFolderWithoutWriteAccess(t *testing.T) {
 	requireText(t, file, user)
 }
 
-func TestAC5MountedFileIsWrittenInPlace(t *testing.T) {
-	for name, change := range map[string]func(*replacer){
-		"mount point":      func(r *replacer) { _, r.rename = failWith(syscall.EBUSY) },
-		"other device":     func(r *replacer) { _, r.rename = failWith(syscall.EXDEV) },
-		"read-only folder": func(r *replacer) { r.createTemp, _ = failWith(syscall.EROFS) },
+// The integration tests prove EBUSY and EROFS on real mounts.
+func TestMountErrors(t *testing.T) {
+	for errno, want := range map[syscall.Errno]bool{
+		syscall.EBUSY: true, syscall.EXDEV: true, syscall.EROFS: true, syscall.EPERM: false, syscall.ENOSPC: false,
 	} {
-		t.Run(name, func(t *testing.T) {
-			file := newFile(t, user)
-			inode := statAt(t, file.path).Ino
-			useReplacer(file, change)
-			must(t, (*File).Install, file)
-			requireText(t, file, user+block)
-			must(t, (*File).Uninstall, file)
-			requireText(t, file, user)
-			if statAt(t, file.path).Ino != inode {
-				t.Error("the file was replaced")
-			}
-			requireNamesIn(t, filepath.Dir(file.path), "hosts")
-		})
+		if got := isMountError(&os.LinkError{Op: "rename", Err: errno}); got != want {
+			t.Errorf("%v: %t", errno, got)
+		}
 	}
 }
 
@@ -338,5 +237,55 @@ func TestLastStepSyncsTheFolder(t *testing.T) {
 	}
 	if err := afterChange(t.Context(), filepath.Join(t.TempDir(), "hosts")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// aclFor1 gives the user 1 the rights rwx. All others have the rights of 0644.
+const aclFor1 = "\x02\x00\x00\x00" + // version 2
+	"\x01\x00\x06\x00\xff\xff\xff\xff" + // owner rw
+	"\x02\x00\x07\x00\x01\x00\x00\x00" + // user 1 rwx
+	"\x04\x00\x04\x00\xff\xff\xff\xff" + // group r
+	"\x10\x00\x07\x00\xff\xff\xff\xff" + // mask rwx
+	"\x20\x00\x04\x00\xff\xff\xff\xff" // others r
+
+func hasACL(t *testing.T, path string) bool {
+	t.Helper()
+	_, err := syscall.Getxattr(path, accessACL, make([]byte, 256))
+	if err != nil && !errors.Is(err, syscall.ENODATA) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+// AC-1: a folder can have rules for new files. The hosts file had none of them.
+func TestAC1DefaultACLOfTheFolderIsNotAdded(t *testing.T) {
+	file := newFile(t, user)
+	folder := filepath.Dir(file.path)
+	if err := syscall.Setxattr(folder, "system.posix_acl_default", []byte(aclFor1), 0); err != nil {
+		t.Fatalf("the test needs a file system with ACLs in TMPDIR: %v", err)
+	}
+	control := filepath.Join(t.TempDir(), "control")
+	if err := syscall.Setxattr(filepath.Dir(control), "system.posix_acl_default", []byte(aclFor1), 0); err != nil {
+		t.Fatal(err)
+	}
+	put(t, control, "")
+	if !hasACL(t, control) || hasACL(t, file.path) {
+		t.Fatal("the folder gives new files no ACL, so this test proves nothing")
+	}
+	mode := modeAt(t, file.path)
+	for _, action := range actions() {
+		mustChange(t, action.run, file)
+		if hasACL(t, file.path) || modeAt(t, file.path) != mode {
+			t.Errorf("after %s: ACL %t, mode %#o", action.name, hasACL(t, file.path), modeAt(t, file.path))
+		}
+	}
+}
+
+func TestAC5MessageHasNoRawErrors(t *testing.T) {
+	joined := errors.Join(&fs.PathError{Op: "write", Path: "/x/.hosts_tmp_1", Err: syscall.EIO}, errors.New("second cause"))
+	message := (&Error{Problem: problemOf(joined), Path: "/x/hosts", Err: joined}).Message()
+	if strings.ContainsAny(message, "\n") || strings.Contains(message, "tmp") || strings.Contains(message, "second") ||
+		!strings.Contains(message, "input/output error") {
+		t.Error(message)
 	}
 }

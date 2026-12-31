@@ -260,7 +260,7 @@ func testFullDisk(t *testing.T) {
 	t.Helper()
 	folder, path := fullDisk(t, user)
 	_, err := fileAt(path).Install(t.Context())
-	requireProblem(t, err, ProblemOther)
+	requireProblem(t, err, ProblemDiskFull)
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Errorf("error = %v", err)
 	}
@@ -280,7 +280,7 @@ func testMountedFileOnAFullDisk(t *testing.T) {
 	put(t, file.path, "")
 	mount(t, source, file.path, "", syscall.MS_BIND, "")
 	_, err := file.Install(t.Context())
-	requireProblem(t, err, ProblemOther)
+	requireProblem(t, err, ProblemDiskFull)
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Errorf("error = %v", err)
 	}

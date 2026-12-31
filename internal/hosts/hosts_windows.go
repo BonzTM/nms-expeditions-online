@@ -27,14 +27,17 @@ const (
 	flushTimeout = 10 * time.Second
 )
 
-// DefaultPath returns the hosts file of the system. The folder comes from Windows and not
-// from the environment, which the caller of the program can change.
-func DefaultPath() (string, error) {
-	system, err := windows.GetSystemDirectory()
+// DefaultPath returns the hosts file of the system.
+func DefaultPath() (string, error) { return systemPath(`drivers\etc\hosts`) }
+
+// systemPath gets the folder from Windows and not from the environment, which the caller
+// of the program can change.
+func systemPath(name string) (string, error) {
+	folder, err := windows.GetSystemDirectory()
 	if err != nil {
 		return "", fmt.Errorf("find the system folder: %w", err)
 	}
-	return filepath.Join(system, "drivers", "etc", "hosts"), nil
+	return filepath.Join(folder, name), nil
 }
 
 // repairMode does nothing: 1.1.x did not change the access rights on Windows.
@@ -49,15 +52,13 @@ func repairMode(string) error { return nil }
 //
 // The price: a power loss during the write can leave a part of the block. See rewrite.
 func writeFile(ctx context.Context, path string, original, content []byte) error {
-	var file *os.File
-	err := retryWhileBusy(ctx, func() (err error) {
-		file, err = openForRewrite(path)
-		return err
+	return retryWhileBusy(ctx, func() error {
+		file, err := openForRewrite(path)
+		if err != nil {
+			return err
+		}
+		return errors.Join(rewrite(file, original, content), file.Close())
 	})
-	if err != nil {
-		return err
-	}
-	return errors.Join(rewrite(file, original, content), file.Close())
 }
 
 // openForRewrite lets others read, but not write or delete, until the file is closed. It
@@ -84,21 +85,57 @@ func isWriteProtected(path string) bool {
 }
 
 // afterChange clears the DNS cache. ipconfig is the documented way. dnsapi.dll exports
-// DnsFlushResolverCache, but Microsoft does not document it. The command fails when the
-// DNS client service is off, and then there is no cache.
+// DnsFlushResolverCache, but Microsoft does not document it.
 func afterChange(ctx context.Context, _ string) error {
-	system, err := windows.GetSystemDirectory()
+	program, err := systemPath("ipconfig.exe")
 	if err != nil {
-		return fmt.Errorf("clear the DNS cache: %w", err)
+		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, flushTimeout)
+	return unlessOff(run(ctx, flushTimeout, program, "/flushdns"), "Dnscache")
+}
+
+// unlessOff drops the error when the service is off. Without the DNS client service,
+// there is no cache.
+func unlessOff(err error, service string) error {
+	if err != nil && isOff(serviceState(service)) {
+		return nil
+	}
+	return err
+}
+
+// run kills the program when the time is over.
+func run(ctx context.Context, limit time.Duration, program string, arguments ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	command := exec.CommandContext(ctx, filepath.Join(system, "ipconfig.exe"), "/flushdns") //nolint:gosec // Windows names the folder, and the rest is constant
-	command.WaitDelay = time.Second
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("clear the DNS cache: %w", err)
+	err := exec.CommandContext(ctx, program, arguments...).Run() //nolint:gosec // the callers have constants only
+	if err != nil {
+		return fmt.Errorf("run %s: %w", filepath.Base(program), errors.Join(ctx.Err(), err))
 	}
 	return nil
+}
+
+func isOff(state uint32, err error) bool {
+	return errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) || err == nil && state == windows.SERVICE_STOPPED
+}
+
+func serviceState(service string) (state uint32, err error) {
+	name, err := windows.UTF16PtrFromString(service)
+	if err != nil {
+		return 0, err
+	}
+	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return 0, fmt.Errorf("open the service manager: %w", err)
+	}
+	defer func() { err = errors.Join(err, windows.CloseServiceHandle(manager)) }()
+	handle, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return 0, fmt.Errorf("open the service %s: %w", service, err)
+	}
+	defer func() { err = errors.Join(err, windows.CloseServiceHandle(handle)) }()
+	var status windows.SERVICE_STATUS
+	err = windows.QueryServiceStatus(handle, &status)
+	return status.CurrentState, err
 }
 
 // retryWhileBusy tries again as long as another program holds the file.
@@ -119,14 +156,19 @@ func retryWhileBusy(ctx context.Context, attempt func() error) error {
 	return attempt()
 }
 
+// isBusy also knows a mapped file, which can be written but not cut. A file that could not
+// be restored is not busy: another attempt would take the damage for the original.
 func isBusy(err error) bool {
-	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+	return !errors.Is(err, errNotRestored) && (errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_USER_MAPPED_FILE))
 }
 
 func systemProblem(err error) Problem {
 	switch {
 	case isBusy(err):
 		return ProblemBusy
+	case errors.Is(err, windows.ERROR_DISK_FULL), errors.Is(err, windows.ERROR_HANDLE_DISK_FULL):
+		return ProblemDiskFull
 	case errors.Is(err, windows.ERROR_WRITE_PROTECT):
 		return ProblemReadOnlyFilesystem
 	}

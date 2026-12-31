@@ -49,24 +49,14 @@ func repairMode(path string) error {
 	return file.Chmod(usualMode)
 }
 
-// replacer has the two steps that fail when the hosts file is a mount of its own.
-type replacer struct {
-	createTemp func(dir, pattern string) (*os.File, error)
-	rename     func(from, to string) error
-}
-
-func writeFile(ctx context.Context, path string, original, content []byte) error {
-	return replacer{createTemp: os.CreateTemp, rename: os.Rename}.write(ctx, path, original, content)
-}
-
-// write replaces the target of a symlink, so the link stays. A container mounts the hosts
-// file itself. Such a file can be written, but not replaced.
-func (r replacer) write(_ context.Context, path string, original, content []byte) error {
+// writeFile replaces the target of a symlink, so the link stays. A container mounts the
+// hosts file itself. Such a file can be written, but not replaced.
+func writeFile(_ context.Context, path string, original, content []byte) error {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
-	err = r.replace(target, original, content)
+	err = replace(target, original, content)
 	if isMountError(err) {
 		return rewritePath(target, original, content)
 	}
@@ -79,7 +69,7 @@ func isMountError(err error) bool {
 
 // replace writes a temporary file in the same folder and renames it. So a reader and a
 // crash see either the old or the new content.
-func (r replacer) replace(target string, original, content []byte) (err error) {
+func replace(target string, original, content []byte) (err error) {
 	source, err := os.Open(target)
 	if err != nil {
 		return err
@@ -88,7 +78,7 @@ func (r replacer) replace(target string, original, content []byte) (err error) {
 	if err = requireContent(source, original); err != nil {
 		return err
 	}
-	temp, err := r.createTemp(filepath.Dir(target), ".hosts_tmp_*")
+	temp, err := os.CreateTemp(filepath.Dir(target), ".hosts_tmp_*")
 	if err != nil {
 		return err
 	}
@@ -100,7 +90,7 @@ func (r replacer) replace(target string, original, content []byte) (err error) {
 	if err = errors.Join(fill(temp, source, content), temp.Close()); err != nil {
 		return err
 	}
-	return r.rename(temp.Name(), target)
+	return os.Rename(temp.Name(), target)
 }
 
 // fill sets everything through the descriptor, so a swapped name cannot redirect it. The
@@ -171,6 +161,8 @@ func systemProblem(err error) Problem {
 		return ProblemReadOnlyFilesystem
 	case errors.Is(err, syscall.EBUSY), errors.Is(err, syscall.ETXTBSY):
 		return ProblemBusy
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return ProblemDiskFull
 	}
 	return ProblemOther
 }

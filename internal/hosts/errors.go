@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"syscall"
 
 	"github.com/BonzTM/nms-expeditions-online/internal/core/hostsblock"
 )
@@ -12,8 +13,9 @@ import (
 // Problem is the reason of an Error.
 type Problem int
 
-// The problems. For all of them except ProblemNotRestored and ProblemLeftover, the lines
-// of the file are those of before the call.
+// The problems. A problem can also come after a finished change, for example when the
+// mode cannot be repaired. Result.Changed tells. Only with ProblemNotRestored can the
+// lines of the user be damaged.
 const (
 	// ProblemOther is a failure without a more exact name. Err has it.
 	ProblemOther Problem = iota
@@ -24,6 +26,7 @@ const (
 	ProblemWriteProtected
 	ProblemReadOnlyFilesystem
 	ProblemBusy
+	ProblemDiskFull
 	// ProblemChanged means that another program wrote the file between read and write.
 	ProblemChanged
 	ProblemTooLarge
@@ -48,6 +51,9 @@ var (
 	errLeftover       = errors.New("redirects are still active")
 )
 
+// openInEditor names the rights, because the editor cannot save the file without them.
+const openInEditor = "Open the file in a text editor that you start " + asAdministrator
+
 // Error is the error of every function of this package, except for a path that Windows
 // does not tell. Error returns the text for a log and Message the text for the player.
 type Error struct {
@@ -66,7 +72,7 @@ func (e *Error) Unwrap() error { return e.Err }
 func (e *Error) Message() string {
 	switch e.Problem {
 	case ProblemMissing:
-		return fmt.Sprintf("The hosts file %s does not exist. Create an empty file with this name, then try again.", e.Path)
+		return fmt.Sprintf("The hosts file %s does not exist. Create an empty file with this name %s, then try again.", e.Path, asAdministrator)
 	case ProblemPermission:
 		return fmt.Sprintf("Permission denied for the hosts file %s. Start the program %s. "+
 			"If you did, the file is write-protected or another program, such as an antivirus, blocks it.", e.Path, asAdministrator)
@@ -76,23 +82,29 @@ func (e *Error) Message() string {
 		return fmt.Sprintf("The hosts file %s is on a read-only filesystem. Make it writable, then try again.", e.Path)
 	case ProblemBusy:
 		return fmt.Sprintf("The hosts file %s is busy. Close programs that use it, then try again.", e.Path)
+	case ProblemDiskFull:
+		return fmt.Sprintf("The disk with the hosts file %s is full. Free some space, then try again.", e.Path)
 	case ProblemChanged:
 		return fmt.Sprintf("Another program changed the hosts file %s at the same time. Try again.", e.Path)
 	case ProblemTooLarge:
-		return fmt.Sprintf("The hosts file %s is larger than %d MiB, so it was not changed. Use a smaller file, then try again.", e.Path, maxBytes>>20)
+		return fmt.Sprintf("The hosts file %s is larger than %d MiB. Use a smaller file, then try again.", e.Path, maxBytes>>20)
 	case ProblemNotAFile:
 		return e.Path + " is not a normal file, so it was not changed. Put a hosts file there, then try again."
 	case ProblemDamaged:
 		return e.damagedMessage()
 	case ProblemNotRestored:
 		return fmt.Sprintf("Writing the hosts file %s failed, and its original content could not be restored. "+
-			"Open the file in a text editor and check that your own lines are complete.", e.Path)
+			"%s and check that your own lines are complete.", e.Path, openInEditor)
 	case ProblemLeftover:
-		return fmt.Sprintf("These redirects are still active in %s: %s. Open the file in a text editor and "+
-			"remove only these names. Keep everything else, also on the same lines.", e.Path, strings.Join(e.Hosts, ", "))
+		return fmt.Sprintf("These redirects are still active in %s: %s. %s and "+
+			"remove only these names. Keep everything else, also on the same lines.", e.Path, strings.Join(e.Hosts, ", "), openInEditor)
 	case ProblemOther:
 	}
-	return fmt.Sprintf("Could not read or change the hosts file %s: %v. Try again.", e.Path, e.Err)
+	// The whole error can have several lines and internal names. The first code is the cause.
+	if cause, ok := errors.AsType[syscall.Errno](e.Err); ok {
+		return fmt.Sprintf("Could not read or change the hosts file %s: %s. Try again.", e.Path, strings.TrimRight(cause.Error(), "."))
+	}
+	return fmt.Sprintf("Could not read or change the hosts file %s. Try again.", e.Path)
 }
 
 func (e *Error) damagedMessage() string {
@@ -100,9 +112,9 @@ func (e *Error) damagedMessage() string {
 	if damage, ok := errors.AsType[*hostsblock.MarkerError](e.Err); ok {
 		problem = damage.Problem
 	}
-	return fmt.Sprintf("The NMS block in %s is damaged: %s. Nothing was changed. Open the file in a text editor. "+
+	return fmt.Sprintf("The NMS block in %s is damaged: %s. Nothing was changed. %s. "+
 		"Remove only the NMS-EXPEDITIONS-ONLINE markers and the merged-nms names after 127.0.0.1. "+
-		"Keep everything else, also on the same lines. Then try again.", e.Path, problem)
+		"Keep everything else, also on the same lines. Then try again.", e.Path, problem, openInEditor)
 }
 
 // problemOf puts our own errors first, because they can wrap one of the system.

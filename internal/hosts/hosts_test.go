@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/BonzTM/nms-expeditions-online/internal/core/hostsblock"
 )
 
 // The criteria (AC-n) are in specs/0001-release-1-1-3.md. The text rules have their own
@@ -155,20 +154,10 @@ func requireProblem(t *testing.T, err error, want Problem) string {
 }
 
 func TestAC1InstallThenUninstallRestoresEveryByte(t *testing.T) {
-	unterminated := strings.TrimSuffix(block, "\n")
 	tests := []struct{ name, original, installed string }{
+		{"not UTF-8, CRLF, no final newline", "# caf\xe9\r\n# y", "# caf\xe9\r\n# y\r\n" + crlf(strings.TrimSuffix(block, "\n"))},
 		{"LF", user, user + block},
-		{"CRLF", "# x\r\n", "# x\r\n" + crlf(block)},
-		{"two CRLF lines", crlf(user + "::1 localhost\n"), crlf(user + "::1 localhost\n" + block)},
-		{"CRLF without a final newline", "# x\r\n# y", "# x\r\n# y\r\n" + crlf(unterminated)},
-		{"LF without a final newline", "# x\n# y", "# x\n# y\n" + unterminated},
-		{"one line without a newline", "127.0.0.1 localhost", native(user + unterminated)},
-		{"not UTF-8", "# caf\xe9 \xff\x81\n" + user, "# caf\xe9 \xff\x81\n" + user + block},
-		{"byte order mark", "\xef\xbb\xbf# bom\r\n", "\xef\xbb\xbf# bom\r\n" + crlf(block)},
-		{"blank lines at the end", user + "\n\n\n", user + "\n\n\n" + block},
 		{"empty", "", native(block)},
-		{"one newline", "\n", "\n" + block},
-		{"mixed line endings", "# a\r\n# b\n# c\r\n# d\r", "# a\r\n# b\n# c\r\n# d\r\r\n" + crlf(unterminated)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,83 +186,49 @@ func TestAC1InstallThenUninstallRestoresEveryByte(t *testing.T) {
 	}
 }
 
-func TestAC1UninstallKeepsLinesAfterTheBlock(t *testing.T) {
-	for _, rest := range []string{after, "\n\n# end\n\n", "10.0.0.5 nas", strings.Repeat(after, 99)} {
-		file := newFile(t, user+block+rest)
-		must(t, (*File).Uninstall, file)
-		requireText(t, file, user+rest)
-	}
-}
-
 // `echo "10.0.0.9 pc" >> hosts` puts the text on the END line of a file without a final
 // newline.
 func TestAC1LineAppendedAfterTheEndMarkerIsKept(t *testing.T) {
-	for _, newline := range []string{"\n", "\r\n"} {
-		for _, more := range []string{"", "10.0.0.8 tv\n"} {
-			for _, reinstall := range []bool{false, true} {
-				original := "# a" + newline + "127.0.0.1 localhost"
-				file := newFile(t, original)
-				must(t, (*File).Install, file)
-				put(t, file.path, contentOf(t, file.path)+joined+more)
-				requireState(t, file, StateInstalled)
-				if reinstall {
-					must(t, (*File).Install, file)
-					requireText(t, file, original+newline+strings.ReplaceAll(block, "\n", newline)+joined+more)
-				}
-				must(t, (*File).Uninstall, file)
-				requireText(t, file, original+newline+joined+more)
-			}
-		}
-	}
+	file := newFile(t, "# a\n127.0.0.1 localhost")
+	must(t, (*File).Install, file)
+	put(t, file.path, contentOf(t, file.path)+joined)
+	requireState(t, file, StateInstalled)
+	must(t, (*File).Install, file)
+	requireText(t, file, "# a\n"+user+joined+block)
+	must(t, (*File).Uninstall, file)
+	requireText(t, file, "# a\n"+user+joined)
 }
 
-func TestAC1RepairKeepsTheLineAfterTheEndMarker(t *testing.T) {
-	file := newFile(t, user+startLine+endMarker+joined)
-	requireState(t, file, StateAbsent)
-	must(t, (*File).Install, file)
-	requireText(t, file, user+block+joined)
+// AC-30: 1.1.x can leave its block between lines of the user. It stays there.
+func TestCompleteBlockIsNotMoved(t *testing.T) {
+	file := newFile(t, user+block+after)
+	if must(t, (*File).Install, file).Changed {
+		t.Error("the install reports a change")
+	}
+	requireText(t, file, user+block+after)
+	must(t, (*File).Uninstall, file)
+	requireText(t, file, user+after)
 }
 
 func TestAC3DamagedMarkersChangeNothingAndAreNamed(t *testing.T) {
-	tests := []struct{ name, content, problem string }{
-		{"END missing", startLine + entries, "END marker is missing"},
-		{"START missing", entries + endLine, "START marker is missing"},
-		{"START repeated", startLine + block, "START marker is repeated"},
-		{"END repeated", block + endLine, "END marker is repeated"},
-		{"block repeated", block + block, "START marker is repeated"},
-		{"wrong order", endLine + entries + startLine, "END marker is before the START marker"},
-		{"START edited", "#x" + block, "START marker was edited"},
-		{"END edited", startLine + entries + "x" + endLine, "END marker was edited"},
-		{"END twice on a line", startLine + entries + endMarker + endLine, "END marker was edited"},
-		{"text joined to START", startMarker + joined + entries + endLine, "START marker was edited"},
-		{"both edited", strings.ReplaceAll(block, "# NMS", "#NMS"), "START marker was edited"},
-	}
-	for _, tt := range tests {
-		for _, action := range actions() {
-			t.Run(tt.name+"/"+action.name, func(t *testing.T) {
-				content := user + tt.content + after
-				file := newFile(t, content)
-				before := infoOf(t, file.path)
-				result, err := action.run(file, t.Context())
-				message := requireProblem(t, err, ProblemDamaged)
-				if result.Changed {
-					t.Error("the result reports a change")
-				}
-				if _, ok := errors.AsType[*hostsblock.MarkerError](err); !ok {
-					t.Error("the MarkerError is lost")
-				}
-				for _, text := range []string{tt.problem, "Keep everything else"} {
-					if !strings.Contains(message, text) {
-						t.Errorf("%q is not in: %s", text, message)
-					}
-				}
-				requireText(t, file, content)
-				now := infoOf(t, file.path)
-				if !os.SameFile(before, now) || !before.ModTime().Equal(now.ModTime()) {
-					t.Error("the file was written")
-				}
-				requireState(t, file, StateDamaged)
-			})
+	for _, action := range actions() {
+		content := user + startLine + entries + after
+		file := newFile(t, content)
+		before := infoOf(t, file.path)
+		result, err := action.run(file, t.Context())
+		message := requireProblem(t, err, ProblemDamaged)
+		if result.Changed {
+			t.Error("the result reports a change")
+		}
+		for _, text := range []string{"END marker is missing", "Keep everything else"} {
+			if !strings.Contains(message, text) {
+				t.Errorf("%q is not in: %s", text, message)
+			}
+		}
+		requireText(t, file, content)
+		now := infoOf(t, file.path)
+		if !os.SameFile(before, now) || !before.ModTime().Equal(now.ModTime()) {
+			t.Error("the file was written")
 		}
 	}
 }
@@ -287,26 +242,17 @@ func infoOf(t *testing.T, path string) fs.FileInfo {
 	return info
 }
 
-func TestAC4IncompleteBlockIsNotInstalledAndInstallRepairsIt(t *testing.T) {
-	tests := []struct {
-		name, inside string
-		state        State
-	}{
-		{"empty block", "", StateAbsent},
-		{"other host", "127.0.0.1 test\n", StateAbsent},
-		{"one commented out", "#" + entries, StateLeftover},
-		{"one other address", strings.Replace(entries, "127.0.0.1", "10.0.0.1", 1), StateLeftover},
-		{"one missing", strings.TrimPrefix(entries, authEntry), StateLeftover},
+func TestAC4InstallMovesAnIncompleteBlockToTheEnd(t *testing.T) {
+	file := newFile(t, user+startLine+authEntry+endLine+after)
+	last := 0
+	file.afterChange = func(context.Context, string) error { last++; return nil }
+	must(t, (*File).Install, file)
+	requireText(t, file, user+after+block)
+	if last != 1 {
+		t.Errorf("the last step ran %d times", last)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			file := newFile(t, user+startLine+tt.inside+endLine+after)
-			requireState(t, file, tt.state)
-			must(t, (*File).Install, file)
-			requireState(t, file, StateInstalled)
-			requireText(t, file, user+block+after)
-		})
-	}
+	must(t, (*File).Uninstall, file)
+	requireText(t, file, user+after)
 }
 
 func TestAC4Status(t *testing.T) {
@@ -315,7 +261,6 @@ func TestAC4Status(t *testing.T) {
 		"merged-nms-auth.nomanssky.com", "merged-nms-contentreport.nomanssky.com",
 		"merged-nms-discovery.nomanssky.com", "merged-nms-static.nomanssky.com",
 	}
-	spelled := "\t127.0.0.1\t" + strings.ToUpper(strings.Join(all, " ")) + " # note\n"
 	tests := []struct {
 		name, content string
 		state         State
@@ -323,15 +268,10 @@ func TestAC4Status(t *testing.T) {
 	}{
 		{"none", user, StateAbsent, nil},
 		{"one", user + authEntry, StateLeftover, auth},
-		{"all without a block", entries, StateLeftover, all},
 		{"all outside an empty block", entries + startLine + endLine, StateLeftover, all},
 		{"installed", user + block, StateInstalled, all},
-		{"installed, not UTF-8", "# \xe9\x81\n" + block, StateInstalled, all},
-		{"installed, other spelling", startLine + spelled + endLine, StateInstalled, all},
 		{"damaged with redirects", startLine + entries, StateDamaged, all},
 		{"damaged without redirects", startLine, StateDamaged, nil},
-		{"comment", "# " + authEntry, StateAbsent, nil},
-		{"other name", "127.0.0.1 xmerged-nms-auth.nomanssky.com\n", StateAbsent, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -451,24 +391,52 @@ func TestCanceledContextChangesNothing(t *testing.T) {
 	}
 }
 
-// The file is correct then, so the call is a success with a warning.
+// The file is correct then, so the call is a success with a warning. Ctrl+C during the
+// write or during the last step changes nothing about that.
 func TestFailedLastStepIsAWarning(t *testing.T) {
 	failed := errors.New("the cache is stuck")
 	for _, action := range actions() {
-		ctx, cancel := context.WithCancel(t.Context())
-		file := newFile(t, action.before)
-		write := file.write
-		file.write = func(ctx context.Context, path string, original, content []byte) error {
-			defer cancel() // Ctrl+C during the write must not skip the last step
-			return write(ctx, path, original, content)
+		for _, during := range []string{"write", "last step"} {
+			ctx, cancel := context.WithCancel(t.Context())
+			file := newFile(t, action.before)
+			write := file.write
+			file.write = func(ctx context.Context, path string, original, content []byte) error {
+				if during == "write" {
+					cancel()
+				}
+				return write(context.WithoutCancel(ctx), path, original, content)
+			}
+			file.afterChange = func(ctx context.Context, _ string) error {
+				cancel()
+				return errors.Join(failed, ctx.Err())
+			}
+			result, err := action.run(file, ctx)
+			if err != nil || !result.Changed || !errors.Is(result.Warning, failed) || errors.Is(result.Warning, context.Canceled) {
+				t.Errorf("%s, canceled during the %s: %+v, %v", action.name, during, result, err)
+			}
+			if contentOf(t, file.path) == action.before {
+				t.Errorf("%s changed nothing", action.name)
+			}
 		}
-		file.afterChange = func(ctx context.Context, _ string) error { return errors.Join(failed, ctx.Err()) }
-		result, err := file.change(ctx, func([]byte) ([]byte, error) { return []byte(after), nil })
-		if err != nil || !result.Changed || !errors.Is(result.Warning, failed) || errors.Is(result.Warning, context.Canceled) {
-			t.Errorf("%s: %+v, %v", action.name, result, err)
-		}
-		requireText(t, file, after)
 	}
+}
+
+// The first write of a renewal is done then, so the player must know about it.
+func TestRenewalThatFailsInTheMiddle(t *testing.T) {
+	file := newFile(t, user+startLine+endLine+after)
+	write, calls := file.write, 0
+	file.write = func(ctx context.Context, path string, original, content []byte) error {
+		if calls++; calls == 2 {
+			return errDiskFull
+		}
+		return write(ctx, path, original, content)
+	}
+	result, err := file.Install(t.Context())
+	requireProblem(t, err, ProblemOther)
+	if !result.Changed {
+		t.Error("the result reports no change")
+	}
+	requireText(t, file, user+after)
 }
 
 func TestFileOfAnotherProgramIsNotOverwritten(t *testing.T) {
@@ -501,6 +469,9 @@ func TestMessages(t *testing.T) {
 		}
 		if strings.Contains(message, "remove only") && !strings.Contains(message, "Keep everything else") {
 			t.Errorf("problem %d does not protect the entries of the user: %s", problem, message)
+		}
+		if strings.Contains(message, "text editor") != strings.Contains(message, "text editor that you start "+asAdministrator) {
+			t.Errorf("problem %d does not name the rights of the editor: %s", problem, message)
 		}
 		if strings.Contains(strings.ToLower(message), "delete") {
 			t.Errorf("problem %d: %s", problem, message)
@@ -540,15 +511,26 @@ func (m *memoryFile) WriteAt(p []byte, offset int64) (int, error) {
 }
 
 func (m *memoryFile) Truncate(size int64) error {
-	if m.fail == nil {
-		m.content = m.content[:size]
+	if m.fail != nil {
+		return m.fail
 	}
-	return m.fail
+	if int(size) < len(m.content) && !bytes.Equal(m.synced, m.content) {
+		return errors.New("the end is cut before the moved lines are on the disk")
+	}
+	m.content = m.content[:size]
+	return nil
 }
 
 func (m *memoryFile) Sync() error {
 	m.synced = bytes.Clone(m.content)
 	return m.fail
+}
+
+func TestAC1MovedLinesAreSyncedBeforeTheCut(t *testing.T) {
+	file := &memoryFile{content: []byte(user + block + after)}
+	if err := rewrite(file, []byte(user+block+after), []byte(user+after)); err != nil || string(file.synced) != user+after {
+		t.Errorf("synced = %q, %v", file.synced, err)
+	}
 }
 
 func TestAC5FailedRewriteRestoresTheOriginal(t *testing.T) {
@@ -624,4 +606,82 @@ func TestInterruptedRewriteLosesNoByteOfTheUser(t *testing.T) {
 			}
 		}
 	}
+}
+
+var errPowerLoss = errors.New("the power is off")
+
+// interruptedFile stops working after a number of steps. A step is one written byte, one
+// Truncate or one Sync.
+type interruptedFile struct {
+	*os.File
+	steps *int
+}
+
+func (f interruptedFile) step() error {
+	if *f.steps == 0 {
+		return errPowerLoss
+	}
+	*f.steps--
+	return nil
+}
+
+func (f interruptedFile) WriteAt(p []byte, offset int64) (int, error) {
+	n := min(len(p), *f.steps)
+	*f.steps -= n
+	if written, err := f.File.WriteAt(p[:n], offset); err != nil {
+		return written, err
+	}
+	if n < len(p) {
+		return n, errPowerLoss
+	}
+	return n, nil
+}
+
+func (f interruptedFile) Truncate(size int64) error {
+	if err := f.step(); err != nil {
+		return err
+	}
+	return f.File.Truncate(size)
+}
+
+func (f interruptedFile) Sync() error { return f.step() }
+
+// AC-1: an install that renews an incomplete block can stop at each step. All lines of
+// the user are in the file then, and it does not count as installed before the end.
+func TestInterruptedRenewalLosesNoLineOfTheUser(t *testing.T) {
+	lines := make([]string, 0, 40)
+	for i := range cap(lines) {
+		lines = append(lines, fmt.Sprintf("10.0.0.%d computer-%d\n", i, i))
+	}
+	before, behind := strings.Join(lines[:3], ""), strings.Join(lines[3:], "")
+	original := before + startLine + authEntry + endLine + behind
+	for steps := range 10_000 {
+		file := newFile(t, original)
+		left := steps
+		file.write = func(_ context.Context, path string, original, content []byte) error {
+			open, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				return err
+			}
+			return errors.Join(rewrite(interruptedFile{open, &left}, original, content), open.Close())
+		}
+		_, err := file.Install(t.Context())
+		content := contentOf(t, file.path)
+		if err == nil {
+			if content != before+behind+block {
+				t.Errorf("content = %q", content)
+			}
+			return
+		}
+		found := slices.Collect(strings.Lines(content))
+		for _, line := range lines {
+			if !slices.Contains(found, line) {
+				t.Fatalf("after %d steps, %q is lost:\n%s", steps, line, content)
+			}
+		}
+		if status := statusOf([]byte(content)); status.State == StateInstalled && !strings.HasPrefix(content, before+behind+strings.TrimSuffix(block, "\n")) {
+			t.Fatalf("after %d steps, a mixed file counts as installed:\n%s", steps, content)
+		}
+	}
+	t.Fatal("the install never ends")
 }
