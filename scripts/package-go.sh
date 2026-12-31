@@ -53,7 +53,7 @@ licenses >"$stage/licenses"
 install -m 644 "$stage/licenses" "$output/THIRD-PARTY-LICENSES.txt"
 install -m 755 "$program" "$stage/$name/$name"
 install -m 755 packaging/linux/run.sh "$stage/$name/run.sh"
-install -m 644 README.md LICENSE "$output/THIRD-PARTY-LICENSES.txt" "$stage/$name/"
+install -m 644 packaging/linux/README.md LICENSE "$output/THIRD-PARTY-LICENSES.txt" "$stage/$name/"
 tar --create --directory="$stage" --sort=name --owner=0 --group=0 --numeric-owner \
     --mtime="@$(git log -1 --format=%ct)" --mode='u=rwX,go=rX' "$name" \
     | gzip --no-name >"$stage/archive"

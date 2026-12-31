@@ -8,6 +8,9 @@ Play an old No Man's Sky expedition while you stay online: with other players, t
 
 You download the file of an old expedition. This tool then runs a small proxy on your computer. A proxy is a program that sits between the game and its servers. It gives your expedition to the game and passes everything else on. It does not change the game files.
 
+> [!NOTE]
+> This README is for version 1.1.3, the version for all players. Do you want to help us test the next one? Read the notes of [2.0.0-rc.1](https://github.com/BonzTM/nms-expeditions-online/releases/tag/2.0.0-rc.1). It has not been played with the game yet.
+
 ## Table of Contents
 
 - [Before You Start](#before-you-start)

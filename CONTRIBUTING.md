@@ -66,7 +66,7 @@ A tag starts the checks of both programs, so until 2.0.0 a red job of one progra
 
 1. Read the log. If the reason is outside the project, for example a download, select **Re-run failed jobs** in GitHub. The release then continues.
 2. If a program is wrong, fix it on `main`, or revert the change that broke it. Then use the next version number. Do not move a tag.
-3. If a fix of 1.1.x cannot wait for a repair of the Go program, create a branch from the tag of the last 1.1.x release. Fix, test and tag it there. A tag uses the workflow of its own commit, and up to 1.1.3 this workflow knows only the Python program. After 2.0.0, copy `scripts/publish-release.sh` and its step of `release.yml` to this branch first. Without it, the 1.1.x release would become the latest one.
+3. If a fix of 1.1.x cannot wait for a repair of the Go program, create a branch from the tag of the last 1.1.x release. Fix, test and tag it there. A tag uses the workflow of its own commit, and up to 1.1.3 this workflow knows only the Python program. After 2.0.0, copy `scripts/publish-release.sh` and the job `publish` of `release.yml` to this branch first. Without it, the 1.1.x release would become the latest one.
 
 ## License
 
