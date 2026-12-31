@@ -4,306 +4,467 @@
 [![CI](https://github.com/BonzTM/nms-expeditions-online/actions/workflows/ci.yml/badge.svg)](https://github.com/BonzTM/nms-expeditions-online/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/BonzTM/nms-expeditions-online)](https://github.com/BonzTM/nms-expeditions-online/releases/latest)
 
-Play any old No Man's Sky expedition **online with full multiplayer** — see other players, visit the Anomaly, and play with friends.
+Play an old No Man's Sky expedition while you stay online: with other players, the Anomaly and your friends.
 
-This tool acts as a local proxy that intercepts the game's expedition/season data and replaces it with the expedition of your choice, while leaving all other game traffic (multiplayer, discovery services, bases) completely untouched.
+You download the file of an old expedition. This tool then runs a small proxy on your computer. A proxy is a program that sits between the game and its servers. It gives your expedition to the game and passes everything else on. It does not change the game files.
 
 ## Table of Contents
 
-- [How It Works](#how-it-works)
-- [Requirements](#requirements)
-- [Quick Start](#quick-start)
-- [Important Warnings](#important-warnings)
-- [Security Transparency (Windows)](#security-transparency-windows)
-- [Windows-Specific Details](#windows-specific-details)
-- [How It Works (Technical Details)](#how-it-works-technical-details)
-- [Building from Source](#building-from-source)
+- [Before You Start](#before-you-start)
+- [Step 1: Download an Expedition](#step-1-download-an-expedition)
+- [Step 2: Start the Tool](#step-2-start-the-tool): [Windows](#windows), [Linux](#linux), [Steam Deck](#steam-deck)
+- [Step 3: Install the Redirects](#step-3-install-the-redirects)
+- [Step 4: Run the Proxy and Play](#step-4-run-the-proxy-and-play)
+- [Pause Between Sessions](#pause-between-sessions)
+- [Switch to Another Expedition](#switch-to-another-expedition)
+- [Uninstall](#uninstall)
 - [Troubleshooting](#troubleshooting)
+- [Security](#security)
+- [How It Works](#how-it-works)
+- [Running from Source](#running-from-source)
 - [Disclaimer](#disclaimer)
 - [Credits](#credits)
 
-## How It Works
+## Before You Start
 
-No Man's Sky checks Hello Games' servers on startup to determine which expedition is currently active. This tool:
+Read this list first.
 
-1. Redirects NMS API traffic to a local proxy (via your system's hosts file)
-2. Intercepts the season/expedition data and replaces it with your chosen expedition
-3. Patches the authentication response so the game believes your expedition is the active one
-4. Forwards all other traffic (discovery services, bases, multiplayer) to the real servers untouched
+- **You need the Steam version of the game.** The GOG, Microsoft Store and Game Pass versions are not supported. The tool changes only the Steam login answer.
+- **Back up your saves.** Close the game. Then copy the whole `NMS` folder to a safe place:
+  - Windows: `%APPDATA%\HelloGames\NMS`. Paste this into the address bar of File Explorer.
+  - Linux and Steam Deck: `steamapps/compatdata/275850/pfx/drive_c/users/steamuser/AppData/Roaming/HelloGames/NMS` inside your Steam library folder.
+- **Do not uninstall in the middle of an expedition.** Without the tool, the game gets the current season from the real servers. Your expedition can then end, and you can lose its progress. Finish the expedition and claim your rewards first.
+- **The game stays offline while the tool is stopped.** The redirects stay on your computer after you stop the proxy. The game cannot reach the Hello Games servers until you run the proxy again or [uninstall](#uninstall).
+- **Windows and your antivirus can warn you.** The `.exe` is not signed. The tool also changes the hosts file and adds a certificate, and security software watches for both. [Security](#security) explains what the tool does and how to check your download.
+- **On Windows, the tool adds a temporary root certificate.** It removes the certificate when the proxy stops. The certificate works only for the four game servers, and it expires after 48 hours.
+- **Your account is your own risk.** Use of this tool can conflict with the [No Man's Sky End User License Agreement](https://www.nomanssky.com/end-user-licence-agreement/). Nobody can promise that your account is safe.
 
-**Multiplayer uses Steam's peer-to-peer networking**, which is completely unaffected by this tool.
+## Step 1: Download an Expedition
 
-## Requirements
+> [!IMPORTANT]
+> The download site describes a different method, for offline play. Ignore its steps about **offline mode** and the **cache folder**. With this tool, you stay online and put the file next to the tool.
 
-- **No Man's Sky** (Steam, PC)
-- An expedition JSON file from [cwmonkey's NMS Expeditions tool](https://cwmonkey.github.io/nms-expeditions/)
-- **Administrator/root privileges** (required to modify the hosts file and listen on port 443)
+1. Open [cwmonkey's NMS Expeditions](https://cwmonkey.github.io/nms-expeditions/).
+2. Select an expedition.
+3. Read each patch in the list before you keep it. Some patches replace multiplayer or community milestones, because these do not work offline. Turn off such a patch if you want to play the original multiplayer milestone.
+4. Keep the patch "Set expedition end date to 2061". The tool gives the end date in your file to the game.
+5. Select **DOWNLOAD**.
 
-## Quick Start
+The file has a name such as `SEASON_DATA_CACHE_S22.JSON`. You do not have to rename it. Any name that ends in `.json` works, in capital or small letters.
 
-### Step 1: Download Your Expedition
+> [!NOTE]
+> Community milestones depend on the Hello Games servers. We do not know if an old community milestone still counts your progress. The patch is the safe choice for these.
 
-1. Visit [cwmonkey's NMS Expeditions](https://cwmonkey.github.io/nms-expeditions/)
-2. Select the expedition you want to play
-3. Apply recommended patches (optional but suggested)
-4. Download the `SEASON_DATA_CACHE.JSON` file
+## Step 2: Start the Tool
 
-### Step 2: Set Up the Tool
+### Windows
 
-#### Windows
+1. Create a new folder, for example `NMS Expeditions` in your Documents.
+2. Download `NMSExpeditionsOnline.exe` from the [latest release](https://github.com/BonzTM/nms-expeditions-online/releases/latest) into this folder.
+3. Move your expedition file into the same folder.
+4. Double-click `NMSExpeditionsOnline.exe`.
+5. If Windows shows "Windows protected your PC", select **More info** and then **Run anyway**. To check the file first, see [Check your download](#check-your-download).
+6. Select **Yes** when Windows asks for administrator rights.
 
-1. Download `NMSExpeditionsOnline.exe` from the [Releases](../../releases) page
-2. Place `SEASON_DATA_CACHE.JSON` in the **same folder** as the `.exe`
-3. Double-click `NMSExpeditionsOnline.exe` (it will request administrator privileges)
+Continue with [Step 3](#step-3-install-the-redirects).
 
-#### Linux / Steam Deck
+### Linux
 
-**Prerequisites:** Python 3.10+ (most distros ship with this)
+You need Python 3.11 or newer. To see your version, run `python3 --version`.
 
-**Option A — One command:**
+1. On Debian and Ubuntu, install the `venv` module:
 
-1. [Download and extract the latest Linux release](https://github.com/BonzTM/nms-expeditions-online/releases/latest)
-2. Place `SEASON_DATA_CACHE.JSON` in the project directory
-3. Run:
    ```bash
+   sudo apt install python3-venv
+   ```
+
+2. Download `nms-expeditions-online-linux.tar.gz` from the [latest release](https://github.com/BonzTM/nms-expeditions-online/releases/latest).
+3. Open a terminal in the download folder.
+4. Extract the archive:
+
+   ```bash
+   tar xzf nms-expeditions-online-linux.tar.gz
+   ```
+
+5. Move your expedition file into the new `nms-expeditions-online` folder, next to `run.sh`.
+6. Start the tool:
+
+   ```bash
+   cd nms-expeditions-online
    ./run.sh
    ```
-   This handles sudo elevation, checks for Python, installs dependencies if needed, and starts the app.
 
-**Option B — pip install:**
+7. Type your password when `sudo` asks for it.
 
-1. [Download and extract the latest Linux release](https://github.com/BonzTM/nms-expeditions-online/releases/latest)
-2. Place `SEASON_DATA_CACHE.JSON` in the project directory
-3. Install and run:
+The first start needs an internet connection. `run.sh` downloads the Python package `cryptography` and the packages that it needs into the private folder `.venv` next to it. It does this as your normal user. It does not change the Python packages of your system. Do not start `run.sh` itself with `sudo`.
+
+Continue with [Step 3](#step-3-install-the-redirects).
+
+### Steam Deck
+
+> [!NOTE]
+> We have not tested version 1.1.3 on a Steam Deck. The steps for Desktop Mode and the password come from [Valve's desktop FAQ](https://help.steampowered.com/en/faqs/view/671A-4453-E8D2-323C). Please [tell us](https://github.com/BonzTM/nms-expeditions-online/issues) if a step does not work.
+
+A keyboard helps. Without one, press **STEAM + X** for the on-screen keyboard. It works only while Steam is running.
+
+1. Press the **STEAM** button. Select **Power**, then **Switch to Desktop**.
+2. Download your expedition file ([Step 1](#step-1-download-an-expedition)) and `nms-expeditions-online-linux.tar.gz` from the [latest release](https://github.com/BonzTM/nms-expeditions-online/releases/latest). The next steps expect both in the **Downloads** folder.
+3. Open **Konsole**, the terminal, from the application menu.
+4. Set a password, unless you already have one. The Deck has no password when it is new, and the tool needs one for `sudo`. Remember it. The terminal shows nothing while you type.
+
    ```bash
-   pip install .
-   sudo -E nms-expeditions-online
+   passwd
    ```
 
-### Step 3: Install
+5. Extract the archive and move your expedition file into the new folder. Change the file name if yours is different.
 
-1. Select **option 1 (Install)** from the menu
-2. Confirm when prompted — this adds entries to your hosts file
+   ```bash
+   cd ~/Downloads
+   tar xzf nms-expeditions-online-linux.tar.gz
+   mv SEASON_DATA_CACHE_S22.JSON nms-expeditions-online/
+   ```
 
-### Step 4: Start the Proxy
+6. Start the tool, and type your new password when `sudo` asks for it:
 
-1. Select **option 2 (Run)** from the menu
-2. Wait for "Proxy is running!" to appear
-3. **Launch No Man's Sky** through Steam as normal
-4. You should see request logs in the proxy window (e.g., `POST https://merged-nms-auth.nomanssky.com/Steam`)
-5. In-game you should see:
-   - "Connected to Discovery Services" (not stuck on "Connecting")
-   - Other players in the Anomaly
-   - Your chosen expedition available to start
+   ```bash
+   cd nms-expeditions-online
+   ./run.sh
+   ```
 
-### Step 5: Play!
+7. Do Step 3 and Step 4 below. Start the game from Steam **in Desktop Mode**, and leave Konsole open while you play. We have not tested the tool in Gaming Mode.
 
-Play the expedition normally. Multiplayer, discovery services, and bases all work.
+## Step 3: Install the Redirects
 
-### When You're Done
+You do this once. The redirects send the traffic for four game servers to the proxy on your computer.
 
-1. Return to the tool window and press **Enter** to stop the proxy
-2. Select **option 3 (Uninstall)** to restore your hosts file
+1. Type `1` and press Enter.
+2. Read the four entries that the tool shows.
+3. Type `y` and press Enter.
+4. Press Enter to return to the menu.
 
-## Important Warnings
+## Step 4: Run the Proxy and Play
 
-### Do NOT uninstall mid-expedition
+1. Close the game if it is open. It reads the expedition when it starts.
+2. Type `2` and press Enter.
+3. Wait for `Proxy is running!`.
+4. Read the lines above it. If the self-test reports a problem, see [Troubleshooting](#troubleshooting).
+5. Start No Man's Sky from Steam.
+6. Look at the tool window. It shows a line for each request of the game, for example `POST https://merged-nms-auth.nomanssky.com/Steam`.
+7. Start the expedition in the game.
 
-If you uninstall (remove the hosts file entries) while you have an active expedition save, **you will lose access to that expedition save**. The game will no longer recognize the expedition as active and you won't be able to continue it.
+Leave the tool window open while you play.
 
-Only uninstall after you have:
-- **Completed** the expedition and claimed your rewards, OR
-- **Abandoned** the expedition save
+## Pause Between Sessions
 
-### Switching expeditions
+You can stop at any time and continue on another day. Do not uninstall for a pause.
 
-To switch to a different expedition:
-1. Make sure you've completed or abandoned your current expedition
-2. Stop the proxy
-3. Replace the `SEASON_DATA_CACHE.JSON` file with the new expedition
-4. Start the proxy again
+1. Save and close the game.
+2. Press Enter in the tool window. This stops the proxy.
+3. Press Enter again to return to the menu. Type `4` to exit.
 
-## Security Transparency (Windows)
+To continue:
 
-This tool uses techniques that are commonly associated with malware. **We want to be upfront about what it does and why**, so you can make an informed decision before running it.
+1. Start the tool.
+2. Type `2` and wait for `Proxy is running!`. The redirects are still installed.
+3. Start the game.
 
-### The .exe is unsigned — your browser and Windows will warn you
+> [!WARNING]
+> While the tool is stopped, the game cannot reach the Hello Games servers. This is also true for your other saves.
 
-This project is not commercially signed. When you download the `.exe`, your browser may flag it as potentially dangerous, and Windows SmartScreen will likely show a warning when you run it. This is normal for unsigned open-source software. You can click **"More info" → "Run anyway"** to proceed.
+## Switch to Another Expedition
 
-If you're uncomfortable running an unsigned executable, you can always [build from source](#building-from-source) or [run the Python code directly](#running-directly) to verify exactly what's being executed.
+> [!WARNING]
+> Finish or abandon your current expedition first. You can lose its progress when the game sees another expedition.
 
-### The tool installs a CA certificate into your Windows trust store
+1. Close the game.
+2. Stop the proxy and exit the tool.
+3. Remove the old expedition file from the tool folder, and put the new one there. If you keep several files, the tool asks once which one to use.
+4. Start the tool and type `2`.
+5. Start the game.
 
-To intercept the game's HTTPS traffic, the proxy generates a temporary Certificate Authority (CA) and installs it into your Windows Trusted Root Certificate Store. **This is a significant action** — a root CA certificate can, in principle, be used to impersonate any website over HTTPS.
+The download site says that you cannot play the same expedition twice in a row without extra work. Its section "Replaying/Restarting Expeditions" explains this.
 
-Here's why we believe the risk is minimal:
+## Uninstall
 
-- The CA is **generated fresh every time** you run the tool — the private key exists only in memory and is never written to disk
-- Both the CA and server certificates are **valid for only 48 hours**. Even if the tool crashes and the CA is not properly removed from the trust store, it expires and becomes unusable within two days. An expired CA cannot be used to impersonate websites or sign new certificates.
-- The CA is **automatically removed** from the trust store when the proxy stops
-- On subsequent runs, the tool **removes any stale CA** from a previous session before installing a new one
-- The source code is open for you to verify this behavior yourself
+> [!WARNING]
+> Do not uninstall in the middle of an expedition. Your expedition can end, and you can lose its progress.
 
-That said, always make sure the proxy shuts down cleanly (press Enter to stop) so the CA certificate is properly removed. If the tool crashes or is force-killed, the CA may remain installed until it expires — you can also manually remove it via `certmgr.msc` (look for `NMS Expedition Proxy CA` under Trusted Root Certification Authorities).
+1. Finish the expedition and claim your rewards.
+2. Close the game.
+3. Stop the proxy, if it is running.
+4. Type `3` and press Enter.
+5. Type `uninstall` and press Enter.
+6. Check that the tool does not report an error.
+7. Exit with `4`, and delete the tool folder.
 
-### The tool redirects network traffic through a local proxy
+The tool removes only its own lines from the hosts file. The game then uses the real servers again.
 
-The proxy works by adding entries to your system's `hosts` file that redirect four No Man's Sky API domains to `127.0.0.1` (your own machine). This is the same mechanism used by ad blockers, parental controls, and development tools — but it is also a technique used by malware to hijack traffic.
+## Troubleshooting
 
-In this case:
+### The tool cannot find my expedition file
 
-- **Only four NMS-specific domains are redirected** — no other traffic is affected
-- The hosts file changes are **clearly visible** (open `C:\Windows\System32\drivers\etc\hosts` in any text editor)
-- The changes are **reversed** when you select Uninstall from the menu
+- Put the file into the same folder as the `.exe` (Windows) or `run.sh` (Linux).
+- Check that the name ends in `.json`. Windows can hide the ending of a file name.
+- On Linux, you can also give the path of the file: `./run.sh /path/to/expedition.json`
 
-### The tool requests administrator privileges
+### The tool refuses my expedition file
 
-Administrator access is required for two reasons:
+The tool shows the reason. The file must contain JSON and a whole number with the name `SeasonId`. A web page that was saved by mistake also gives this message. Download the file again from [cwmonkey's NMS Expeditions](https://cwmonkey.github.io/nms-expeditions/).
 
-1. Modifying the hosts file (`C:\Windows\System32\drivers\etc\hosts`) requires elevated permissions
-2. Listening on port 443 (HTTPS) requires elevated permissions
+### Port 443 is in use
 
-The tool does not use administrator privileges for anything else.
+Another program uses the network port that the proxy needs. A web server is a common reason, for example IIS, Apache or nginx. Some VPN programs use it too.
 
-### Antivirus software may flag this tool
+1. Find the program.
+   - Windows, in a terminal as administrator: `netstat -abno -p TCP`. Look for `:443` with the state `LISTENING`.
+   - Linux: `sudo ss -ltnp 'sport = :443'`
+2. Close the program.
+3. Run the proxy again.
 
-Because this tool modifies the hosts file, installs a root certificate, and listens on port 443, some antivirus products may flag it as suspicious or block it entirely. This is expected behavior — these are exactly the kinds of actions that security software is designed to watch for. You may need to add an exception for the tool in your antivirus settings.
+### The tool cannot find the addresses of the game servers
 
-## Windows-Specific Details
+The tool asks the DNS servers 8.8.8.8 (Google) and then 1.1.1.1 (Cloudflare) directly. The start stops when neither one answers.
 
-On Windows, the proxy performs additional setup to satisfy Windows' TLS requirements:
+- Check your internet connection.
+- Check if a firewall, a VPN or your network blocks DNS requests to these servers (UDP port 53).
 
-- **CA certificate installation** — The proxy generates a temporary CA certificate and installs it into the Windows Trusted Root Certificate Store using `certutil`. This is required because NMS uses Windows' native TLS stack (SChannel via libcurl), which validates server certificates against the OS store. The certificate is automatically removed when the proxy stops.
+### The self-test says that the certificate is not trusted (Windows)
 
-- **Certificate Revocation List (CRL)** — SChannel requires the ability to check whether certificates have been revoked. The proxy runs a small HTTP server on port 18625 that serves an empty CRL. The server certificate includes a CRL Distribution Point pointing to this server so SChannel's revocation check passes.
+Windows did not accept the temporary certificate.
 
-- **DNS cache flush** — After modifying the hosts file, the proxy runs `ipconfig /flushdns` to ensure Windows picks up the changes immediately.
+- Start the tool again, and select **Yes** when Windows asks for administrator rights.
+- Look for a message of your antivirus about `certutil`.
 
-- **Self-test** — On startup, the proxy verifies that DNS redirects are working, the TLS handshake succeeds, and (on Windows) that the certificate passes OS-level validation. If the self-test detects problems, it will report them before you launch the game.
+### The self-test says that a redirect does not work
 
-None of this applies on Linux — Proton/Wine's TLS implementation does not perform strict certificate validation.
+The computer does not use the entries in the hosts file.
 
-## How It Works (Technical Details)
+1. Stop the proxy.
+2. Restart the computer.
+3. Run the proxy again.
+4. If the message comes back, check if a VPN or a "secure DNS" program is active. Turn it off for a test.
 
+### The self-test warns about the real servers
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/NMS-detailed-dark.excalidraw.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/architecture/NMS-detailed.excalidraw.png">
-  <img alt="architecture diagram" src="ddocs/architecture/NMS-detailed.excalidraw.png">
-</picture>
+The proxy works, but it got no good answer from the Hello Games servers. Your expedition is still available. Other online functions can fail. Check your internet connection, and try again later.
 
-**Traffic flow:**
+### The tool reports a damaged block in the hosts file
 
-1. The hosts file redirects NMS API hostnames to `127.0.0.1`
-2. The proxy accepts the game's HTTPS connections on port 443
-3. For `POST /season` — the proxy returns the custom expedition JSON directly (no upstream request needed)
-4. For `POST /Steam` — the proxy forwards to the real auth server, then patches `seasonData` in the response
-5. All other requests (discovery, bases, content reports) are forwarded to the real servers unmodified
+The tool marks its lines with `# NMS-EXPEDITIONS-ONLINE-START` and `# NMS-EXPEDITIONS-ONLINE-END`. If a marker is missing, repeated or in the wrong place, the tool changes nothing and names the problem.
 
-**Hosts file entries:**
+1. Open the hosts file in a text editor with administrator rights.
+   - Windows: `C:\Windows\System32\drivers\etc\hosts`
+   - Linux: `/etc/hosts`
+2. Delete both kinds of marker lines, and these four lines:
 
+   ```text
+   127.0.0.1 merged-nms-auth.nomanssky.com
+   127.0.0.1 merged-nms-static.nomanssky.com
+   127.0.0.1 merged-nms-discovery.nomanssky.com
+   127.0.0.1 merged-nms-contentreport.nomanssky.com
+   ```
+
+3. Keep all other lines. Save the file.
+4. To use the tool again, do [Step 3](#step-3-install-the-redirects).
+
+### The tool cannot write the hosts file
+
+Another program can protect or lock the file. Antivirus programs do this. Read the message of the tool, allow the change in your antivirus, and try again.
+
+### Linux: names in `/etc/hosts` stopped working after 1.1.1 or 1.1.2
+
+These versions left the file readable only for root. Normal programs then ignore it. Use one of these repairs:
+
+- Run version 1.1.3 or newer, and select install, run or uninstall.
+- Or repair the file yourself:
+
+  ```bash
+  sudo chmod 644 /etc/hosts
+  ```
+
+### `run.sh` stops with a message about Python or `venv`
+
+- The message names the next step for your system. Do that step, and run `./run.sh` again.
+- Python 3.10 and older versions do not work. Use a newer version of your Linux distribution, or install a newer Python from its package manager.
+
+### The game shows no active expedition
+
+1. Check that the tool window shows `Proxy is running!`.
+2. Restart the game. It must start after the proxy.
+3. Look for lines with `/Steam` in the tool window. If there are none, the game does not reach the proxy. Run the proxy again and read the self-test.
+4. If the tool warns that it could not change the login answer, [report a bug](https://github.com/BonzTM/nms-expeditions-online/issues/new?template=bug_report.yml).
+
+### The game does not connect to the discovery services
+
+- Check that the proxy is running. A stopped proxy keeps the game offline.
+- Look for warnings and errors in the tool window. An error for the real servers can also be a problem at Hello Games.
+
+### I do not see other players
+
+Multiplayer uses Steam's connections between players. These do not go through the proxy.
+
+- Check that Steam is online.
+- Check that multiplayer is enabled in the network settings of the game.
+- Visit the Anomaly.
+
+## Security
+
+This tool does things that harmful programs also do. This section says exactly what it does, so that you can decide.
+
+### What the proxy sees and changes
+
+- The proxy decrypts the traffic between the game and **four servers**, on your own computer. This includes the login request of the game.
+- It changes **two answers**: the season data in the Steam login answer (`/Steam`), and the expedition (`/season`).
+- It passes all other requests and answers on. It uses an encrypted connection to the real servers, and it checks their certificates.
+- It stores none of this traffic.
+- It prints the method, server and path of each request in its window. It leaves out the part after `?`, because that part can hold private data.
+- It accepts connections only from your own computer (`127.0.0.1`).
+- It asks 8.8.8.8 (Google) and then 1.1.1.1 (Cloudflare) for the addresses of the four servers. The hosts file of your computer cannot give these addresses while the redirects are installed.
+
+### What it changes on your computer
+
+| Change | Where | When it goes away |
+|---|---|---|
+| Four redirects between two marker lines | `C:\Windows\System32\drivers\etc\hosts` or `/etc/hosts` | when you [uninstall](#uninstall) |
+| Temporary root certificate, Windows only | the Root store of the machine, for all users | when the proxy stops |
+| Python environment, Linux only | `.venv` in the tool folder | when you delete the folder |
+
+The tool uses administrator or root rights for the hosts file, for port 443 and for the certificate store. On Windows, it also clears the DNS cache after a change to the hosts file.
+
+### The root certificate (Windows)
+
+A normal root certificate can stand for every website. This one is limited:
+
+- It is new at each start and expires after 48 hours.
+- It contains a rule that allows only the four game servers. A certificate from it for any other name is not valid.
+- The tool does not keep the key of the root certificate after the start. The key is necessary to create more certificates.
+- The tool removes the certificate when you press Enter, press Ctrl+C or close the window.
+
+A crash, a power failure, or a Windows shutdown or sign-out while the proxy runs can leave the certificate on the computer. The next start and the uninstall remove it. To remove it yourself, use one of these ways:
+
+- Open a terminal as administrator and run:
+
+  ```bat
+  certutil -delstore Root "NMS Expedition Proxy CA"
+  ```
+
+- Or open `certlm.msc`. Go to **Trusted Root Certification Authorities**, then **Certificates**, and delete `NMS Expedition Proxy CA`. Do not use `certmgr.msc`. It manages the certificates of your user, not of the machine.
+
+On Linux, the tool does not add a certificate to your system.
+
+### Check your download
+
+GitHub can confirm that a file was built from this repository. This works for version 1.1.3 and newer.
+
+1. Install the [GitHub CLI](https://cli.github.com/).
+2. Sign in with `gh auth login`. You need a GitHub account.
+3. Open a terminal in your download folder and run the line for your file:
+
+   ```bash
+   gh attestation verify NMSExpeditionsOnline.exe --repo BonzTM/nms-expeditions-online
+   gh attestation verify nms-expeditions-online-linux.tar.gz --repo BonzTM/nms-expeditions-online
+   ```
+
+The check shows where the file comes from. It does not show that the program is free of errors. If you do not want to run the `.exe`, you can [run the source code](#running-from-source).
+
+To report a security problem, read [SECURITY.md](SECURITY.md).
+
+## How It Works
+
+```mermaid
+sequenceDiagram
+    participant G as No Man's Sky
+    participant P as Proxy on your computer
+    participant S as Hello Games servers
+    participant O as Other players
+
+    Note over G,P: The hosts file sends four server names to 127.0.0.1
+    G->>P: Login (/Steam)
+    P->>S: Same request
+    S-->>P: Login answer
+    P-->>G: Answer with the season data of your expedition
+
+    G->>P: Expedition (/season)
+    P->>S: Same request
+    alt The server answers
+        S-->>P: Current expedition
+    else Error or no answer
+        Note over P: Continue without the server
+    end
+    P-->>G: Your expedition from the local file
+
+    G->>P: All other requests to the four servers
+    P->>S: Same request
+    S-->>P: Answer
+    P-->>G: Same answer
+
+    G->>O: Multiplayer over Steam, not through the proxy
 ```
+
+The redirects are these four entries in the hosts file:
+
+```text
 127.0.0.1 merged-nms-auth.nomanssky.com
 127.0.0.1 merged-nms-static.nomanssky.com
 127.0.0.1 merged-nms-discovery.nomanssky.com
 127.0.0.1 merged-nms-contentreport.nomanssky.com
 ```
 
-**TLS setup:**
+On Windows, the system must be able to ask if a certificate was withdrawn. The proxy answers this question with an empty list on `127.0.0.1`, port 18625.
 
-- An ephemeral CA and server certificate are generated at startup
-- The server certificate covers all four NMS hostnames via Subject Alternative Names
-- On Windows, the CA cert is installed in the Trusted Root store and a CRL is served on port 18625 to satisfy SChannel's revocation checks
-- On Linux, Proton/Wine's TLS does not validate certificates, so no CA installation is needed
+## Running from Source
 
-## Building from Source
+You need Git and Python 3.11 or newer. Put your expedition file into the repository folder.
 
-### Requirements
+### Windows
 
-- Python 3.10+
-- `cryptography` package 49 or newer (`pip install -r requirements.txt`)
+1. Open a terminal **as administrator**.
+2. Run:
 
-### Running directly
+   ```bat
+   git clone https://github.com/BonzTM/nms-expeditions-online.git
+   cd nms-expeditions-online
+   py -m venv .venv
+   .venv\Scripts\python -m pip install -r requirements.txt
+   .venv\Scripts\python -m nms_expeditions_online
+   ```
 
-```bash
-pip install -r requirements.txt
-sudo python3 -m nms_expeditions_online
+To build the `.exe`, run this in the same folder:
+
+```bat
+.venv\Scripts\python -m pip install pyinstaller
+.venv\Scripts\python build.py
 ```
 
-### Building the Windows .exe
+The result is `dist\NMSExpeditionsOnline.exe`.
 
-On a Windows machine:
+### Linux
+
+On Debian and Ubuntu, install `python3-venv` first. Then run:
 
 ```bash
-pip install -r requirements.txt pyinstaller
-python build.py
+git clone https://github.com/BonzTM/nms-expeditions-online.git
+cd nms-expeditions-online
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+sudo .venv/bin/python -m nms_expeditions_online
 ```
 
-The executable will be in the `dist/` folder.
+`./run.sh` does the last three steps for you.
 
-## Troubleshooting
-
-### "Port 443 is already in use"
-
-Something else is using port 443. Common culprits:
-- **IIS** (Internet Information Services) on Windows
-- **Apache/Nginx** web servers
-- **Skype** (older versions)
-- **VPN software**
-
-Close the conflicting application and try again.
-
-### "No expedition JSON file found"
-
-Make sure `SEASON_DATA_CACHE.JSON` is in the same directory as the executable (Windows) or the project directory (Linux).
-
-### Self-test reports "CERT VALIDATION FAILED" (Windows)
-
-The proxy's CA certificate is not trusted by the OS. This usually means `certutil` failed to install it. Try:
-- Make sure you accepted the UAC (administrator) prompt
-- Check that no antivirus is blocking `certutil`
-- Try running the tool from an elevated Command Prompt
-
-### Self-test reports "DNS: hostname resolves to ... instead of 127.0.0.1"
-
-The hosts file redirect is not taking effect. Try:
-- Restart the DNS Client service: `net stop dnscache && net start dnscache`
-- Reboot
-
-### Game shows "No Active Expedition"
-
-- Make sure the proxy is running (you should see "Proxy is running!" in the tool)
-- Make sure you installed the hosts file entries (option 1)
-- Restart NMS after starting the proxy — the game checks expedition data on startup
-
-### Game says "Connecting to Discovery Services" and never connects
-
-- Check that the proxy window shows connection logs (like `POST https://merged-nms-auth...`)
-- If the proxy shows `[TLS ERROR]` messages, see the Windows-specific section above
-- If the proxy is completely silent after launching the game, the hosts file redirect may not be working — check the self-test output
-- Make sure no firewall is blocking connections to localhost port 443
-
-### Multiplayer not working
-
-Multiplayer uses Steam's networking and should work regardless. If you don't see other players:
-- Check your Steam online status
-- Make sure NMS multiplayer is enabled in the game's network settings
-- Try visiting the Anomaly
+To change the code, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Disclaimer
 
-This project is **not affiliated with, endorsed by, or associated with Hello Games** or No Man's Sky in any way. No Man's Sky is a trademark of Hello Games Limited.
+This project is **not affiliated with, endorsed by, or associated with Hello Games**. No Man's Sky is a trademark of Hello Games Limited.
 
-This tool does **not** modify any game files, game memory, or game code. It operates solely at the network level by serving alternative expedition metadata through a local proxy. All multiplayer, discovery, and base-sharing traffic continues to Hello Games' servers unmodified.
-
-That said, as with any other NMS mods or modding tools, use of this tool may conflict with the [No Man's Sky End User License Agreement](https://www.nomanssky.com/end-user-licence-agreement/). **Use this tool at your own risk.** The authors make no guarantees regarding account safety.
+The tool does not change game files, game memory or game code. It works only on the network traffic that [Security](#security) describes. Use it at your own risk. The authors give no guarantee for your account or your saves.
 
 ## Credits
 
-- [cwmonkey's NMS Expeditions](https://cwmonkey.github.io/nms-expeditions/) — expedition data and patches
-- Hello Games — No Man's Sky
+- [cwmonkey's NMS Expeditions](https://cwmonkey.github.io/nms-expeditions/): expedition data and patches
+- Hello Games: No Man's Sky
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+[AGPL-3.0](LICENSE)

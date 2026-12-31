@@ -1,60 +1,60 @@
 # Contributing to NMS Expeditions Online
 
-Thanks for your interest in contributing! This document covers the basics for getting started.
+Thank you for your help. Bug reports from players are as useful as code.
 
-## Development Setup
+## Report a Bug or Suggest a Feature
 
-1. Clone the repo:
-   ```bash
-   git clone https://github.com/BonzTM/nms-expeditions-online.git
-   cd nms-expeditions-online
-   ```
+- Use the [issue forms](https://github.com/BonzTM/nms-expeditions-online/issues/new/choose).
+- Remove private data from logs before you post them.
+- For a security problem, follow [SECURITY.md](SECURITY.md). Do not open a public issue.
 
-2. Install dependencies:
-   ```bash
-   pip install -e ".[dev]"
-   ```
+## Set Up
 
-3. Run the tests:
-   ```bash
-   pytest
-   ```
+You need Git, `make` and [uv](https://docs.astral.sh/uv/). The runtime check also needs Docker.
 
-4. Run the linter:
-   ```bash
-   ruff check .
-   ```
+```bash
+git clone https://github.com/BonzTM/nms-expeditions-online.git
+cd nms-expeditions-online
+make sync
+```
 
-## Making Changes
+## Check Your Change
 
-1. Create a branch from `main`
-2. Make your changes
-3. Add or update tests as needed
-4. Make sure `pytest` and `ruff check .` pass
-5. Open a pull request against `main`
+> [!WARNING]
+> The program changes `/etc/hosts` and, on Windows, the certificate store. Do not start it to test your change on a computer where this is a problem. Tests must never touch the real files or the real game servers.
 
-## Pull Request Guidelines
+```bash
+make verify           # the gate: all static checks and tests
+make verify-runtime   # drives the real program in a container without a network, on Linux
+```
 
-- Keep PRs focused — one feature or fix per PR
-- Include a clear description of what changed and why
-- Add tests for new functionality
-- Update the README if your change affects user-facing behavior
+Run `make verify` for each change. Run `make verify-runtime` too when you change what the program does.
 
-## Reporting Bugs
+## Send a Pull Request
 
-Use the [bug report template](https://github.com/BonzTM/nms-expeditions-online/issues/new?template=bug_report.yml) on GitHub. Include:
+1. Create a branch from `main`. Use a prefix such as `feature/`, `fix/`, `chore/` or `docs/`.
+2. Keep to one feature or fix.
+3. Add a test that fails without your change.
+4. Update the README and the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md) when a player can notice the change.
+5. Use a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) title, for example `fix: keep the hosts file readable`.
+6. Open the pull request against `main` and complete the form.
 
-- Your OS (Windows version, Linux distro, Steam Deck)
-- Python version (if running from source)
-- The full error output from the tool
-- Steps to reproduce the issue
+You do not need the game to contribute. Say in the pull request what you did not test.
 
-## Code Style
+## Code
 
-- Follow existing patterns in the codebase
-- Use type hints for function signatures
-- Keep dependencies minimal — think twice before adding a new package
+- Follow the style of the code around your change. Use type hints.
+- Do not add a dependency without a reason in the pull request. This program runs as root.
+- [AGENTS.md](AGENTS.md) lists rules that the code does not show.
+
+## Make a Release (Maintainer)
+
+1. Set the version in `pyproject.toml`. Run `make lock`.
+2. Move the `[Unreleased]` entries of `CHANGELOG.md` to the new version, and update the links at the end.
+3. Copy `docs/release-notes/TEMPLATE.md` to `docs/release-notes/<version>.md` and complete it.
+4. Merge to `main` after CI is green.
+5. Push a tag that is equal to the version, for example `1.1.3`. The workflow tests, builds and publishes the release.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the [AGPL-3.0 License](LICENSE).
+Your contributions are licensed under the [AGPL-3.0 License](LICENSE).

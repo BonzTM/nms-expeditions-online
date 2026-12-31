@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Build the Windows .exe with the same PyInstaller options used in CI."""
+"""Build the Windows .exe. CI and the release call this file through `make build`."""
 
+import os
 import platform
 
 import PyInstaller.__main__
+
+# The paths below are relative to this file, not to the folder of the caller.
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
 args = [
     "nms_expeditions_online/__main__.py",
@@ -12,7 +16,8 @@ args = [
     "--console",
     "--collect-submodules",
     "cryptography",
-    "--name", "NMSExpeditionsOnline",
+    "--name",
+    "NMSExpeditionsOnline",
 ]
 
 # Request admin on Windows

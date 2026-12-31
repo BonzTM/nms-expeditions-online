@@ -1,74 +1,101 @@
-name: Bug Report
+name: Bug report
 description: Report a problem with NMS Expeditions Online
 labels: ["bug"]
 body:
-  - type: dropdown
-    id: os
+  - type: markdown
     attributes:
-      label: Operating System
+      value: |
+        Please read the [Troubleshooting section](https://github.com/BonzTM/nms-expeditions-online#troubleshooting) first.
+        For a security problem, do not use this form. Open a [private report](https://github.com/BonzTM/nms-expeditions-online/security/advisories/new).
+
+  - type: dropdown
+    id: store
+    attributes:
+      label: Where did you get the game?
+      description: The tool supports only the Steam version.
       options:
-        - Windows 10
-        - Windows 11
-        - Linux (Desktop)
-        - Steam Deck
+        - Steam
+        - GOG
+        - Microsoft Store or Game Pass
+        - Other
     validations:
       required: true
 
   - type: dropdown
-    id: install-method
+    id: os
     attributes:
-      label: Installation Method
+      label: Operating system
       options:
-        - Windows .exe (from Releases)
-        - run.sh (Linux)
-        - pip install (Linux)
-        - Running from source
+        - Windows 11
+        - Windows 10
+        - Linux
+        - Steam Deck (Desktop Mode)
+        - Steam Deck (Gaming Mode)
     validations:
       required: true
 
   - type: input
-    id: python-version
+    id: os-version
     attributes:
-      label: Python Version (if running from source)
-      placeholder: "e.g., 3.12.1"
+      label: Linux distribution and Python version
+      description: Only for Linux and Steam Deck. The command `python3 --version` shows the Python version.
+      placeholder: "for example Ubuntu 24.04, Python 3.12.3"
+
+  - type: input
+    id: tool-version
+    attributes:
+      label: Version of this tool
+      description: The version of the release that you downloaded. For source code, the commit.
+      placeholder: "for example 1.1.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: start-method
+    attributes:
+      label: How did you start the tool?
+      options:
+        - NMSExpeditionsOnline.exe
+        - run.sh
+        - From source
+    validations:
+      required: true
+
+  - type: input
+    id: expedition
+    attributes:
+      label: Expedition and file name
+      placeholder: "for example Expedition 22, SEASON_DATA_CACHE_S22.JSON"
 
   - type: textarea
     id: description
     attributes:
-      label: What happened?
-      description: Describe the problem clearly.
-    validations:
-      required: true
-
-  - type: textarea
-    id: expected
-    attributes:
-      label: What did you expect to happen?
+      label: What happened, and what did you expect?
     validations:
       required: true
 
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: How can we reproduce this issue?
+      label: Steps that show the problem
       placeholder: |
-        1. Downloaded expedition X from cwmonkey's tool
-        2. Ran the proxy
-        3. Launched NMS
-        4. ...
+        1. Started the tool and selected 2
+        2. Started the game
+        3. ...
     validations:
       required: true
 
   - type: textarea
     id: output
     attributes:
-      label: Tool output
-      description: Copy and paste the full output from the proxy window.
+      label: Text from the tool window
+      description: |
+        **This text becomes public. Remove private data first**, for example your user name in a folder path, IP addresses and anything that looks like a token.
+        Do not add files from your save folder.
       render: text
 
   - type: textarea
     id: extra
     attributes:
-      label: Additional context
-      description: Anything else that might help (screenshots, antivirus software, VPN, etc.)
+      label: Anything else
+      description: For example your antivirus program, a VPN or screenshots.

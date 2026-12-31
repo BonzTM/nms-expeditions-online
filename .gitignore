@@ -5,7 +5,7 @@ build/
 *.spec
 *.egg-info/
 *.pem
-SEASON_DATA_CACHE.*
+SEASON_DATA_CACHE*
 excalidraw.log
 
 # OS files
@@ -25,3 +25,8 @@ venv/
 *.exe
 *.test
 cover.out
+
+# Output of the gate
+.audit-requirements.txt
+.pytest_cache/
+.ruff_cache/
