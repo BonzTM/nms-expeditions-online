@@ -12,6 +12,7 @@ GO_DIST := dist/go
 GO_COMMAND := ./cmd/nms-expeditions-online
 GO_LINUX := $(GO_DIST)/nms-expeditions-online
 GO_WINDOWS := $(GO_DIST)/NMSExpeditionsOnline.exe
+GO_ARCHIVE := $(GO_DIST)/nms-expeditions-online-linux.tar.gz
 GO_SYSO := cmd/nms-expeditions-online/rsrc_windows_amd64.syso
 GO_WINRES := cmd/nms-expeditions-online/winres
 # The checks write here. Git ignores dist/, and each run overwrites the files.
@@ -32,7 +33,8 @@ go-%: export GOWORK := off
 go-%: export GOAMD64 := v1
 
 .PHONY: go-tidy go-tidy-check go-fmt go-fmt-check go-gen go-gen-check go-lint go-boundary-check \
-	go-vet go-test go-race go-integration go-vuln go-build go-artifact-check go-reproducible-check go-verify
+	go-vet go-test go-race go-integration go-vuln go-build go-package go-artifact-check go-reproducible-check \
+	go-verify go-verify-runtime
 
 go-tidy: ## Update both go.mod files.
 	go mod tidy
@@ -87,10 +89,11 @@ go-race: ## Run the Go tests with the race detector.
 	go test -race ./...
 
 # These tests use private namespaces and tools of the system, so they are not in the gate.
+# A build with cgo could ask the resolver of the computer. The released files have no cgo.
 # The tests with the tag machineroot change the root store of Windows. Only CI runs them.
 go-integration: ## Run the tests that need Linux namespaces, OpenSSL, Python and strace.
-	go vet -tags integration ./...
-	go test -tags integration -count=1 ./...
+	CGO_ENABLED=0 go vet -tags integration ./...
+	CGO_ENABLED=0 go test -tags integration -count=1 ./...
 
 # A distribution can add a suffix to the Go version, such as go1.27.5-X:nodwarf5.
 # govulncheck does not understand it, skips the standard library and reports success.
@@ -106,6 +109,9 @@ go-vuln: ## Report known vulnerabilities in reachable code.
 go-build: ## Build both release files into dist/go. Set GO_VERSION_STRING for a release.
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $(GO_RELEASE_FLAGS) -o $(GO_LINUX) $(GO_COMMAND)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(GO_RELEASE_FLAGS) -o $(GO_WINDOWS) $(GO_COMMAND)
+
+go-package: go-build ## Build both release files, the Linux archive and the licenses into dist/go.
+	scripts/package-go.sh $(GO_LINUX) $(GO_DIST)
 
 # It does not build the files, so a release can check exactly what it publishes.
 go-artifact-check: ## Check the built files: static, Windows DLLs, manifest, version. Needs Linux.
@@ -129,3 +135,6 @@ go-verify: go-tidy-check go-fmt-check go-gen-check go-lint go-boundary-check go-
 	@$(MAKE) --no-print-directory -f $(GO_MK) go-artifact-check
 	@$(MAKE) --no-print-directory -f $(GO_MK) go-reproducible-check
 	@echo "go-verify: OK"
+
+go-verify-runtime: go-package ## Use the Go archive as a player does, in a container without a network.
+	scripts/verify-runtime.sh $(GO_ARCHIVE)
