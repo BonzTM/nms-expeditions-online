@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"runtime"
@@ -576,10 +577,23 @@ func TestOneWarningForAllServers(t *testing.T) {
 		}
 		return report
 	}
+	untrusted := &tls.CertificateVerificationError{Err: errors.New("unknown authority")}
+	untrustedOf := func(hosts ...string) session.Report {
+		report := down(hosts...)
+		for i := range report.Warnings {
+			report.Warnings[i].Err = fmt.Errorf("connect: %w", untrusted)
+		}
+		return report
+	}
 	for want, report := range map[string]session.Report{
 		"": down(),
-		"The real server a does not answer: reason 0":                                down("a"),
-		"The real servers a, b, c do not answer.\nThe reason of the first: reason 0": down("a", "b", "c"),
+		"The real server a does not answer: reason 0":                                                                         down("a"),
+		"The real servers a, b, c do not answer.\nThe reason of the first: reason 0":                                          down("a", "b", "c"),
+		"The real server a has a certificate that is not valid: connect: " + untrusted.Error():                                untrustedOf("a"),
+		"The real servers a, b have a certificate that is not valid.\nThe reason of the first: connect: " + untrusted.Error(): untrustedOf("a", "b"),
+		"The real servers a, b gave no good answer.\nThe reason of the first: reason 0": {
+			Warnings: append(down("a").Warnings, untrustedOf("b").Warnings...),
+		},
 	} {
 		if got := report.Warning(); got != want {
 			t.Errorf("Warning = %q, want %q", got, want)

@@ -67,7 +67,8 @@ type Report struct {
 func (r Report) Passed() bool { return len(r.Problems) == 0 }
 
 // Warning is one text about all real servers that failed, or empty. They mostly fail for
-// one reason, so it has only the first one.
+// one reason, so it has only the first one. A server with a bad certificate does answer, so
+// the text about several servers says what is true for all of them.
 func (r Report) Warning() string {
 	if len(r.Warnings) == 0 {
 		return ""
@@ -77,10 +78,26 @@ func (r Report) Warning() string {
 		return first.Message()
 	}
 	hosts := make([]string, len(r.Warnings))
+	untrusted := 0
 	for i, warning := range r.Warnings {
 		hosts[i] = warning.Host
+		if warning.isUntrusted() {
+			untrusted++
+		}
 	}
-	return fmt.Sprintf("The real servers %s do not answer.\nThe reason of the first: %v", strings.Join(hosts, ", "), first.Err)
+	problem := "gave no good answer"
+	switch untrusted {
+	case 0:
+		problem = "do not answer"
+	case len(r.Warnings):
+		problem = "have a certificate that is not valid"
+	}
+	return fmt.Sprintf("The real servers %s %s.\nThe reason of the first: %v", strings.Join(hosts, ", "), problem, first.Err)
+}
+
+func (f Finding) isUntrusted() bool {
+	_, ok := errors.AsType[*tls.CertificateVerificationError](f.Err)
+	return ok
 }
 
 // Message says what is wrong and what the player can do. It can have several lines.
@@ -93,6 +110,9 @@ func (f Finding) Message() string {
 	case CheckRevocation:
 		return f.revocationMessage()
 	case CheckUpstream:
+		if f.isUntrusted() {
+			return fmt.Sprintf("The real server %s has a certificate that is not valid: %v", f.Host, f.Err)
+		}
 		return fmt.Sprintf("The real server %s does not answer: %v", f.Host, f.Err)
 	default:
 		return fmt.Sprintf("%s: %v", f.Host, f.Err)

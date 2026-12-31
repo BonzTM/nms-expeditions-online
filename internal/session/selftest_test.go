@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -96,6 +97,24 @@ func TestSelfTestWarnsAboutTheRealServers(t *testing.T) {
 		t.Errorf("problems = %+v", report.Problems)
 	}
 	requireFindings(t, report.Warnings, session.CheckUpstream, core.GameHosts(), "does not answer")
+}
+
+// A server with a certificate of another authority does answer. The proxy refuses it.
+func TestSelfTestWarnsAboutABadCertificate(t *testing.T) {
+	setup := newSetup(t, false)
+	other, err := certify(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup.system.Roots = func() (*x509.CertPool, error) { return poolOf(t, other.CA), nil }
+	report := selfTest(t, setup)
+	if !report.Passed() {
+		t.Errorf("problems = %+v", report.Problems)
+	}
+	requireFindings(t, report.Warnings, session.CheckUpstream, core.GameHosts(), "has a certificate that is not valid")
+	if text := report.Warning(); !strings.Contains(text, " have a certificate that is not valid.") {
+		t.Errorf("warning = %s", text)
+	}
 }
 
 // otherExpedition is a proxy with a defect: its answer differs in one digit or in a suffix.

@@ -80,11 +80,22 @@ func failureReason(err error) string {
 func (u *Upstream) Check(ctx context.Context, host string) error {
 	conn, err := u.connect(ctx, host)
 	if err != nil {
-		return errors.New(clean(failureReason(upstreamFailure(ctx, err))))
+		return &checkError{clean(failureReason(upstreamFailure(ctx, err))), err}
 	}
 	closeQuietly(conn)
 	return nil
 }
+
+// checkError has a text for the console. The cause can have control characters of the server,
+// so it is only for a caller that looks for its type.
+type checkError struct {
+	text  string
+	cause error
+}
+
+func (e *checkError) Error() string { return e.text }
+
+func (e *checkError) Unwrap() error { return e.cause }
 
 // exchange sends the request on a new connection and reads the answer within the time.
 // It drops the body of the request when it is sent, because many of them fill the memory.
