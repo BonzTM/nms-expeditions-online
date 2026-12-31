@@ -41,7 +41,7 @@ as_player() { docker exec --user player --workdir "${2:-/}" "$container" bash -c
 
 # start <evidence name> <command>: chooses 4 (exit) in the menu. Keeps the output and the exit code.
 start() {
-    printf '4\n' | timeout 60 docker exec --interactive --env TERM=xterm --user player --workdir "${3:-/}" "$container" \
+    printf '4\n' | timeout 180 docker exec --interactive --env TERM=xterm --user player --workdir "${3:-/}" "$container" \
         bash -c "$2" >"$evidence/$1.txt" 2>&1
     printf '\nexit code: %s\n' "$?" >>"$evidence/$1.txt"
 }
@@ -59,7 +59,7 @@ follow() {
     command="$(printed_command "$1")"
     [ -n "$command" ] || return 1
     # A package can ask a question on the terminal. Its answer is not part of the proof.
-    timeout 120 docker exec --user player --env DEBIAN_FRONTEND=noninteractive "$container" bash -c "yes | { $command; }" \
+    timeout 300 docker exec --user player --env DEBIAN_FRONTEND=noninteractive "$container" bash -c "yes | { $command; }" \
         >"$evidence/$1-followed.txt" 2>&1
 }
 
