@@ -33,6 +33,7 @@ The Go program, which becomes 2.0.0, has the same driver and these checks of its
 
 - `make go-verify-runtime` builds its archive in `dist/go` and runs the driver.
 - The archive on a clean distribution, without Python and without a network: `scripts/verify-archive-go.sh dist/go/nms-expeditions-online-linux.tar.gz debian:13-slim`.
+- A system without a list of certificate authorities, AC-31: `scripts/verify-no-bundle.sh dist/go/nms-expeditions-online-linux.tar.gz`.
 - 1.1.3 and the Go program clean up after each other: `scripts/fetch-1.1.3.sh dist/1.1.3 nms-expeditions-online-linux.tar.gz`, then `scripts/verify-upgrade.sh dist/1.1.3/nms-expeditions-online-linux.tar.gz dist/go/nms-expeditions-online-linux.tar.gz`.
 - The exe: the jobs `go-runtime-windows` and `go-upgrade-windows` of CI. Read the artifacts `evidence-go-windows` and `evidence-go-upgrade-windows`.
 
