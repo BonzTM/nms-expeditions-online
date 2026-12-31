@@ -29,7 +29,7 @@ go-%: .SHELLFLAGS := -eu -o pipefail -c
 go-%: export GOWORK := off
 
 .PHONY: go-tidy go-tidy-check go-fmt go-fmt-check go-gen go-gen-check go-lint go-boundary-check \
-	go-vet go-test go-race go-vuln go-build go-artifact-check go-reproducible-check go-verify
+	go-vet go-test go-race go-integration go-vuln go-build go-artifact-check go-reproducible-check go-verify
 
 go-tidy: ## Update both go.mod files.
 	go mod tidy
@@ -75,12 +75,19 @@ go-boundary-check: ## Prove that the import rules reject every import of the pro
 go-vet: ## Run go vet for Linux and for Windows.
 	GOOS=linux go vet ./...
 	GOOS=windows go vet ./...
+	GOOS=windows go vet -tags machineroot ./internal/truststore/ ./internal/session/
 
 go-test: ## Run the Go tests.
 	go test ./...
 
 go-race: ## Run the Go tests with the race detector.
 	go test -race ./...
+
+# These tests use private namespaces and tools of the system, so they are not in the gate.
+# The tests with the tag machineroot change the root store of Windows. Only CI runs them.
+go-integration: ## Run the tests that need Linux namespaces, OpenSSL, Python and strace.
+	go vet -tags integration ./...
+	go test -tags integration -count=1 ./...
 
 # A distribution can add a suffix to the Go version, such as go1.27.5-X:nodwarf5.
 # govulncheck does not understand it, skips the standard library and reports success.
