@@ -4,14 +4,14 @@ import argparse
 import json
 import re
 import sys
-import traceback
 from pathlib import Path
 
 import checks_hosts  # noqa: F401  (the import registers the checks)
 import checks_life  # noqa: F401
 import checks_wire  # noqa: F401
-from lab import CHECKS, HOSTS_FILE, Check, Failed, Lab, Skipped
-from program import Unexpected, wait_until
+from lab import HOSTS_FILE, Lab
+from menu import wait_until
+from report import CHECKS, Check, run_check
 
 
 def _require_isolation() -> None:
@@ -23,30 +23,16 @@ def _require_isolation() -> None:
         raise RuntimeError(f"{HOSTS_FILE} is a mount")
 
 
-def _result(lab: Lab, item: Check) -> tuple[str, str]:
-    try:
-        item.run(lab)
-    except Skipped as reason:
-        return "SKIP", str(reason)
-    except (Failed, Unexpected) as reason:
-        return "FAIL", str(reason)
-    except Exception:
-        return "FAIL", traceback.format_exc()
-    return "PASS", ""
-
-
 def _run(lab: Lab, item: Check) -> str:
-    file = re.sub(r"[^a-z0-9]+", "-", item.name.lower()).strip("-") + ".txt"
     lab.reset()
-    status, reason = _result(lab, item)
-    consoles = "\n".join(program.output for program in lab.programs)
-    notes = "\n".join(lab.notes)
-    (lab.evidence / file).write_text(f"{status} {item.name}\n{reason}\n\n{notes}\n--- the whole console\n{consoles}")
+
+    def details() -> str:
+        consoles = "\n".join(program.output for program in lab.programs)
+        return "\n".join([*lab.notes, "--- the whole console", consoles])
+
+    line = run_check(item, lab, lab.evidence, details)
     if not lab.shared:
         lab.stop_programs()
-    short = " ".join(reason.split("\n")[-2 if "Traceback" in reason else 0].split())[:220]
-    line = "\t".join([status, item.name, file, short]).rstrip()
-    print(line, flush=True)
     return line
 
 

@@ -13,13 +13,13 @@ from lab import (
     HOSTS_FILE,
     HOSTS_TEXT,
     Lab,
-    check,
     port_closes,
     port_is_open,
     request,
-    require,
 )
-from program import PLAYER, Program, end_of, visible, wait_until
+from menu import end_of, visible, wait_until
+from program import PLAYER, Program
+from report import check, require
 
 
 @check("life", "a session: install, run, /season, stop, uninstall, exit code 0")

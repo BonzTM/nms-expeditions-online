@@ -12,14 +12,13 @@ from lab import (
     HOSTS_FILE,
     HOSTS_TEXT,
     Lab,
-    check,
     port_is_open,
     request,
-    require,
 )
-from program import end_of, visible
+from menu import end_of, visible
+from report import check, require
 
-PROBLEM = re.compile(r"(?i)error|warn|fail|time|refus|certificate|unavailable|50[24]")
+PROBLEM = re.compile(r"(?i)error|warn|fail|timed.?out|timeout|refus|certificate|unavailable|(?<![.\d])50[24](?![.\dZ])")
 LIMIT = 10 * 1024 * 1024
 
 
@@ -66,6 +65,7 @@ def _add_false_answer(behavior: str, title: str) -> None:
     def _run(lab: Lab) -> None:
         lab.first_dns.behavior = lab.second_dns.behavior = behavior
         lab.start_proxy()
+        require(STATIC in lab.first_dns.queries, "the program did not ask, so this proves nothing")
         before = lab.upstream.decoy_connections
         result = lab.talk(STATIC, {"send": request("GET", "/echo", STATIC)}, {"response": "GET"})
         require(lab.upstream.decoy_connections == before, "the program connected to the false address")

@@ -12,11 +12,11 @@ from lab import (
     HOSTS_FILE,
     HOSTS_TEXT,
     Lab,
-    check,
     request,
-    require,
 )
-from program import PLAYER, Program, as_player, end_of, visible
+from menu import end_of, visible
+from program import PLAYER, Program, as_player
+from report import check, require
 
 HOSTS_VARIANTS = {
     "a plain file": HOSTS_TEXT,

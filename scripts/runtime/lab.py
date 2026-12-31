@@ -1,4 +1,4 @@
-"""One isolated computer with the fake servers, and the list of checks that use it."""
+"""One isolated Linux computer with the fake servers."""
 
 import json
 import os
@@ -8,12 +8,14 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 import fakes
-from program import PLAYER, Program, as_player, wait_until
+from menu import wait_until
+from program import PLAYER, Program, as_player
+from report import require
 
 HOSTS_FILE = Path("/etc/hosts")
 HOSTS_TEXT = b"127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost\n\n# mine\n192.0.2.7 printer.test\n"
@@ -33,35 +35,6 @@ EXPEDITION = {
 }
 TEMPORARY_FOLDERS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
 OTHER_FOLDERS = (Path("/root"), Path("/home"), Path("/etc"), Path("/run"))
-
-
-class Failed(Exception):
-    """The program broke the rule that a check protects."""
-
-
-class Skipped(Exception):
-    """The check cannot say anything about this program."""
-
-
-class Check:
-    def __init__(self, group: str, name: str, run: Callable[["Lab"], None]) -> None:
-        self.group, self.name, self.run = group, name, run
-
-
-CHECKS: list[Check] = []
-
-
-def check(group: str, name: str) -> Callable[[Callable[["Lab"], None]], Callable[["Lab"], None]]:
-    def add(run: Callable[["Lab"], None]) -> Callable[["Lab"], None]:
-        CHECKS.append(Check(group, name, run))
-        return run
-
-    return add
-
-
-def require(condition: object, reason: str) -> None:
-    if not condition:
-        raise Failed(reason)
 
 
 class Lab:
@@ -84,7 +57,9 @@ class Lab:
     def reset(self) -> None:
         self.notes = []
         self.upstream.behavior = "normal"
-        self.first_dns.behavior = self.second_dns.behavior = "answer"
+        for server in (self.first_dns, self.second_dns):
+            server.behavior = "answer"
+            server.queries.clear()
         if not self.shared:
             self.write_hosts(HOSTS_TEXT)
             self.write_expeditions({EXPEDITION_NAME: EXPEDITION})
