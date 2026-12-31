@@ -43,7 +43,7 @@ func (t Thumbprint) RemovalCommand() string {
 	return "certutil -delstore Root " + t.String()
 }
 
-// Result says what a call did.
+// Result says what a removal did.
 type Result struct {
 	// Skipped is true on a system without a Windows store. Nothing was read or changed.
 	Skipped bool

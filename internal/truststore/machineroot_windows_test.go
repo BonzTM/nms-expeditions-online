@@ -13,8 +13,9 @@ import (
 )
 
 // WARNING: this file changes the real root store of the computer. Only CI sets the
-// build tag machineroot, on a Windows runner that is deleted afterwards. The command
-// needs administrator rights:
+// build tag machineroot, on a Windows runner that is deleted afterwards. Without
+// GITHUB_ACTIONS=true the tests fail before they open the store. The command needs
+// administrator rights:
 //
 //	go test -tags machineroot -count=1 -v -run "^TestMachineRoot" ./internal/truststore/
 
@@ -48,29 +49,26 @@ func certutilAdd(t *testing.T, der []byte) {
 }
 
 // machineRootForTest refuses a computer that has a CA of the program: it is in use.
-// At the end, the store must have the certificates that it had before.
+// At the end, no certificate from before is lost and no CA of the program is left.
 func machineRootForTest(t *testing.T) Store {
 	t.Helper()
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Fatal("this test changes the real root store; it runs only on a disposable runner of GitHub Actions")
+	}
 	store := MachineRoot()
 	before := contentOf(t, store)
 	if len(before) == 0 {
 		t.Fatal("the root store is empty, so the test could not see a lost certificate")
 	}
-	var own []Thumbprint
-	if err := store.use(func(handle windows.Handle) (err error) {
-		own, err = list(handle, isOwnCA)
-		return err
-	}); err != nil || len(own) != 0 {
-		t.Fatalf("the store already has a CA of the program: %v, %v", own, err)
+	if own := matchesIn(t, store, isOwnCA); len(own) != 0 {
+		t.Fatalf("the store already has a CA of the program: %v", own)
 	}
 	t.Cleanup(func() {
 		if _, err := store.RemoveLeftovers(); err != nil {
 			t.Errorf("clean up: %v", err)
 		}
-		after := contentOf(t, store)
-		if strings.Join(sorted(after), " ") != strings.Join(sorted(before), " ") {
-			t.Errorf("the store changed: %d certificates before, %d after", len(before), len(after))
-		}
+		checkNothingLost(t, "end", before, contentOf(t, store))
+		checkSet(t, "our CAs at the end", matchesIn(t, store, isOwnCA))
 	})
 	return store
 }
@@ -82,7 +80,7 @@ func TestMachineRootLifecycle(t *testing.T) {
 func TestMachineRootAgreesWithCertutil(t *testing.T) {
 	store := machineRootForTest(t)
 	current, old := newOwnCA(t), python112DER(t)
-	if _, err := store.Add(current); err != nil {
+	if err := store.Add(current); err != nil {
 		t.Fatal(err)
 	}
 	certutilAdd(t, old)
@@ -110,7 +108,7 @@ func TestMachineRootManualCommandWorks(t *testing.T) {
 	store := machineRootForTest(t)
 	target, other := newOwnCA(t), newOwnCA(t)
 	for _, der := range [][]byte{target, other} {
-		if _, err := store.Add(der); err != nil {
+		if err := store.Add(der); err != nil {
 			t.Fatal(err)
 		}
 	}

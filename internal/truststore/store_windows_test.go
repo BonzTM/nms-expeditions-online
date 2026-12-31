@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -70,7 +71,7 @@ func checkSet(t *testing.T, what string, got []Thumbprint, want ...[]byte) {
 
 func checkContent(t *testing.T, store windows.Handle, want ...[]byte) {
 	t.Helper()
-	got, err := list(store, anyCertificate)
+	got, err := list(certificatesIn(store), anyCertificate)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -99,14 +100,14 @@ func TestMemoryRemovesOneOfTwoWithTheSameName(t *testing.T) {
 	store := openMemory(t)
 	first, second := newOwnCA(t), newOwnCA(t)
 	mustAdd(t, store, first, second)
-	removed, err := deleteMatching(store, hasThumbprint(ThumbprintOf(first)))
+	removed, _, err := deleteMatching(certificatesIn(store), hasThumbprint(ThumbprintOf(first)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkSet(t, "removed", removed, first)
 	checkContent(t, store, second)
 
-	removed, err = deleteMatching(store, hasThumbprint(ThumbprintOf(first)))
+	removed, _, err = deleteMatching(certificatesIn(store), hasThumbprint(ThumbprintOf(first)))
 	if err != nil {
 		t.Errorf("remove of an absent CA: %v", err)
 	}
@@ -123,7 +124,7 @@ func TestMemoryRemovesOnlyLeftovers(t *testing.T) {
 	mustAdd(t, store, foreign...)
 	mustAdd(t, store, own[2])
 
-	removed, err := deleteMatching(store, isOwnCA)
+	removed, _, err := deleteMatching(certificatesIn(store), isOwnCA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,10 +168,25 @@ func newPrivateStore(t *testing.T) Store {
 
 func contentOf(t *testing.T, store Store) []Thumbprint {
 	t.Helper()
+	return matchesIn(t, store, anyCertificate)
+}
+
+// checkNothingLost accepts new certificates, because Windows can add a root by itself.
+func checkNothingLost(t *testing.T, step string, before, after []Thumbprint) {
+	t.Helper()
+	for _, thumbprint := range before {
+		if !slices.Contains(after, thumbprint) {
+			t.Errorf("%s: the certificate %s is gone", step, thumbprint)
+		}
+	}
+}
+
+func matchesIn(t *testing.T, store Store, matches func([]byte) bool) []Thumbprint {
+	t.Helper()
 	var content []Thumbprint
 	err := store.use(func(handle windows.Handle) error {
 		var err error
-		content, err = list(handle, anyCertificate)
+		content, err = list(certificatesIn(handle), matches)
 		return err
 	})
 	if err != nil {
@@ -195,14 +211,12 @@ func checkLifecycle(t *testing.T, store Store) {
 	current, old, older := newOwnCA(t), newOwnCA(t), python112DER(t)
 	expect := func(step string, own ...[]byte) {
 		t.Helper()
-		want := append(slices.Clone(before), thumbprintsOf(own...)...)
-		if got := contentOf(t, store); !slices.Equal(sorted(got), sorted(want)) {
-			t.Errorf("%s: store = %v, want %v", step, sorted(got), sorted(want))
-		}
+		checkNothingLost(t, step, before, contentOf(t, store))
+		checkSet(t, step+": our CAs", matchesIn(t, store, isOwnCA), own...)
 	}
 	for _, der := range [][]byte{current, current, old, older} {
-		if result, err := store.Add(der); err != nil || result.Skipped {
-			t.Fatalf("add = %+v, %v", result, err)
+		if err := store.Add(der); err != nil {
+			t.Fatalf("add: %v", err)
 		}
 	}
 	expect("add", current, old, older)
@@ -242,7 +256,7 @@ func TestPrivateStoreLifecycle(t *testing.T) {
 func TestAddRefusesForeignCertificate(t *testing.T) {
 	store := newPrivateStore(t)
 	for name, der := range lookalikes(t) {
-		if _, err := store.Add(der); !errors.Is(err, ErrForeignCertificate) {
+		if err := store.Add(der); !errors.Is(err, ErrForeignCertificate) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -256,7 +270,7 @@ func TestAccessDenied(t *testing.T) {
 	denied := store
 	denied.flags |= windows.CERT_STORE_READONLY_FLAG
 
-	if _, err := denied.Add(other); !errors.Is(err, fs.ErrPermission) {
+	if err := denied.Add(other); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("add: %v, want a permission error", err)
 	}
 	calls := map[string]func() (Result, error){
@@ -279,7 +293,7 @@ func TestUnreadableStoreNamesTheTarget(t *testing.T) {
 	missing := newPrivateStore(t)
 	missing.name += "-missing"
 	own := newOwnCA(t)
-	if _, err := missing.Add(own); err == nil {
+	if err := missing.Add(own); err == nil {
 		t.Error("add: no error")
 	}
 	result, err := missing.Remove(ThumbprintOf(own))
@@ -292,13 +306,63 @@ func TestUnreadableStoreNamesTheTarget(t *testing.T) {
 	}
 }
 
+// The deletion fails, and then nobody can look: the player still gets each command.
+func TestFailedDeletionIsNamedWithoutASecondLook(t *testing.T) {
+	denied := newPrivateStore(t)
+	first, second := newOwnCA(t), newOwnCA(t)
+	put(t, denied, first)
+	put(t, denied, second)
+	denied.flags |= windows.CERT_STORE_READONLY_FLAG
+	opened := 0
+	result, err := removeAll(func(work func(windows.Handle) error) error {
+		opened++
+		if opened > 1 {
+			return fs.ErrClosed
+		}
+		return denied.use(work)
+	}, isOwnCA)
+	if !errors.Is(err, ErrUnreadable) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("error = %v, want ErrUnreadable and a permission error", err)
+	}
+	checkSet(t, "removed", result.Removed)
+	checkSet(t, "remaining", result.Remaining, first, second)
+}
+
+// failAfterFirst breaks the enumeration of a real store. An invalid handle is no
+// alternative: Windows does not promise an error for it and can crash.
+func failAfterFirst(store windows.Handle) enumeration {
+	next := certificatesIn(store)
+	return func(previous *windows.CertContext) (*windows.CertContext, error) {
+		if previous == nil {
+			return next(nil)
+		}
+		if err := windows.CertFreeCertificateContext(previous); err != nil {
+			return nil, err
+		}
+		return nil, syscall.Errno(windows.E_INVALIDARG)
+	}
+}
+
+func TestBrokenEnumerationIsAnError(t *testing.T) {
+	store := openMemory(t)
+	mustAdd(t, store, newOwnCA(t), newOwnCA(t))
+	want := syscall.Errno(windows.E_INVALIDARG)
+	if found, err := list(failAfterFirst(store), isOwnCA); !errors.Is(err, want) || len(found) != 1 {
+		t.Errorf("list = %v, %v; want one CA and the error", found, err)
+	}
+	removed, failed, err := deleteMatching(failAfterFirst(store), isOwnCA)
+	if !errors.Is(err, want) || len(removed) != 1 || len(failed) != 0 {
+		t.Errorf("delete = %v, %v, %v; want one deleted CA and the error", removed, failed, err)
+	}
+}
+
 // Another program can add the CA again between the deletion and the check.
 func TestCAThatComesBackIsAnError(t *testing.T) {
 	store := newPrivateStore(t)
 	own := newOwnCA(t)
 	put(t, store, own)
 	looks := 0
-	result, err := store.removeAll(func([]byte) bool {
+	result, err := removeAll(store.use, func([]byte) bool {
 		looks++
 		return looks > 1 // the deletion does not see it, the check does
 	})

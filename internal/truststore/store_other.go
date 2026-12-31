@@ -10,11 +10,11 @@ type Store struct{}
 func MachineRoot() Store { return Store{} }
 
 // Add changes nothing. It refuses the same certificates as on Windows.
-func (Store) Add(der []byte) (Result, error) {
+func (Store) Add(der []byte) error {
 	if !isOwnCA(der) {
-		return Result{Skipped: true}, ErrForeignCertificate
+		return ErrForeignCertificate
 	}
-	return Result{Skipped: true}, nil
+	return nil
 }
 
 // Remove changes nothing.

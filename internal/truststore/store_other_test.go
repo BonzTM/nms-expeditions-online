@@ -11,7 +11,6 @@ func TestOtherSystemsSaySkipped(t *testing.T) {
 	store := MachineRoot()
 	own := newOwnCA(t)
 	calls := map[string]func() (Result, error){
-		"add":       func() (Result, error) { return store.Add(own) },
 		"remove":    func() (Result, error) { return store.Remove(ThumbprintOf(own)) },
 		"leftovers": store.RemoveLeftovers,
 	}
@@ -21,7 +20,10 @@ func TestOtherSystemsSaySkipped(t *testing.T) {
 			t.Errorf("%s = %+v, %v; want only Skipped", name, result, err)
 		}
 	}
-	if _, err := store.Add(lookalikes(t)["other issuer"]); !errors.Is(err, ErrForeignCertificate) {
+	if err := store.Add(own); err != nil {
+		t.Errorf("add: %v", err)
+	}
+	if err := store.Add(lookalikes(t)["other issuer"]); !errors.Is(err, ErrForeignCertificate) {
 		t.Errorf("add of a foreign certificate: %v", err)
 	}
 }
