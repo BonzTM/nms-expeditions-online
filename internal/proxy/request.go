@@ -16,6 +16,7 @@ type RequestHead struct {
 	framing framing
 	request Request
 	parsed  *http.Request
+	source  *bufio.Reader
 	// expects is true when the client waits for a 100 answer before it sends the body.
 	expects bool
 }
@@ -46,7 +47,7 @@ func ReadRequestHead(r *bufio.Reader, serverName string) (*RequestHead, error) {
 	if err != nil {
 		return nil, err
 	}
-	received := &RequestHead{head: h}
+	received := &RequestHead{head: h, source: r}
 	if err = received.request.parseLine(h.start); err != nil {
 		return nil, err
 	}
@@ -160,7 +161,7 @@ func (h *RequestHead) ReadBody(client io.Writer) (*Request, error) {
 			return nil, fmt.Errorf("proxy: send 100 Continue: %w", err)
 		}
 	}
-	body, err := readBody(h.parsed.Body)
+	body, err := readBody(h.source, h.parsed.Body)
 	if err != nil {
 		return nil, err
 	}

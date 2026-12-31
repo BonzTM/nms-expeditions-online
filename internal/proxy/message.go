@@ -7,18 +7,16 @@ import (
 	"net"
 )
 
-// NewReader returns a reader that can hold a head of MaxHeadBytes. Use one for the life
-// of a connection, because it can already hold the next request.
-func NewReader(source io.Reader) *bufio.Reader {
-	return bufio.NewReaderSize(source, MaxHeadBytes)
-}
-
-// readBody reads a body that net/http framed, up to the limit. It does not close the
-// body: Close reads the rest of a body that is too large.
-func readBody(body io.Reader) ([]byte, error) {
+// readBody reads a body that net/http framed from r, up to the limit. It does not close
+// the body: Close reads the rest of a body that is too large. The error of net/http has no
+// type, and its text can quote the message, so only an error of the connection stays.
+func readBody(r *bufio.Reader, body io.Reader) ([]byte, error) {
 	content, err := io.ReadAll(io.LimitReader(body, MaxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("proxy: read a body: %w", bodyError(err))
+		if err = lastReadError(r); err == nil {
+			return nil, ErrBody
+		}
+		return nil, fmt.Errorf("proxy: read a body: %w", err)
 	}
 	if len(content) > MaxBodyBytes {
 		return nil, ErrBodyTooLarge
