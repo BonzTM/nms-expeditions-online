@@ -1,8 +1,8 @@
-"""Starts a program without administrator rights, although its manifest asks for them.
+"""Starts a program without administrator rights.
 
 The token is the one that Windows makes for an administrator before the question of UAC: the
 group Administrators can only deny, the strong privileges are gone and the integrity is medium.
-RunAsInvoker is the switch that makes Windows ignore the manifest.
+RunAsInvoker is the switch that makes Windows ignore a manifest that asks for these rights.
 https://learn.microsoft.com/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken
 """
 
@@ -95,7 +95,7 @@ def _is_elevated(security: ctypes.WinDLL, token: wintypes.HANDLE) -> bool:
     return bool(value.value)
 
 
-def run_without_rights(exe: Path, text: str, *, seconds: int = 30) -> Result:
+def run_without_rights(exe: Path, text: str, *, ignore_manifest: bool = True, seconds: int = 30) -> Result:
     """Run the program with this text as its input. Raise OSError when Windows does not start it."""
     kernel, security = _libraries()
     # The folder belongs to Administrators, and this group cannot allow anything now.
@@ -109,7 +109,12 @@ def run_without_rights(exe: Path, text: str, *, seconds: int = 30) -> Result:
     with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as target:
         source.write(text.encode())
         source.seek(0)
-        code = _run(kernel, security, token, exe, (source.fileno(), target.fileno()), seconds)
+        if ignore_manifest:
+            os.environ["__COMPAT_LAYER"] = "RunAsInvoker"
+        try:
+            code = _run(kernel, security, token, exe, (source.fileno(), target.fileno()), seconds)
+        finally:
+            os.environ.pop("__COMPAT_LAYER", None)
         target.seek(0)
         output = target.read().decode("utf-8", "replace")
     result = Result(code, output, _is_elevated(security, token))
@@ -132,16 +137,12 @@ def _run(
     startup.hStdInput, startup.hStdOutput, startup.hStdError = handles[0], handles[1], handles[1]
     process = _ProcessInformation()
     command = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(exe)]))
-    os.environ["__COMPAT_LAYER"] = "RunAsInvoker"
-    try:
-        _require(
-            security.CreateProcessAsUserW(
-                *(token, None, command, None, None, True, 0, None, str(exe.parent)),
-                *(ctypes.byref(startup), ctypes.byref(process)),
-            )
+    _require(
+        security.CreateProcessAsUserW(
+            *(token, None, command, None, None, True, 0, None, str(exe.parent)),
+            *(ctypes.byref(startup), ctypes.byref(process)),
         )
-    finally:
-        del os.environ["__COMPAT_LAYER"]
+    )
     if kernel.WaitForSingleObject(process.hProcess, seconds * 1000) == _WAIT_TIMEOUT:
         kernel.TerminateProcess(process.hProcess, 259)
     code = wintypes.DWORD()

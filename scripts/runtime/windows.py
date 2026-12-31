@@ -31,6 +31,8 @@ from menu import Menu, end_of, wait_until
 from report import CHECKS, check, require, run_check
 
 CA_NAME = "NMS Expedition Proxy CA"
+# A check that nobody registered would otherwise be missing without a word.
+CHECK_COUNT = 12
 EXPEDITION = {"SeasonId": 7, "Hash": 9007199254740995, "StartTimeUTC": 1, "EndTimeUTC": 2, "Name": "é<&"}
 
 
@@ -273,7 +275,7 @@ def _nothing_left(lab: Lab) -> None:
     require(not port_is_open(), "port 443 is still open")
 
 
-def _run_all(lab: Lab, group: str, only: str) -> int:
+def _run_all(lab: Lab, group: str, count: int, only: str) -> int:
     lines = []
     for item in CHECKS:
         if item.group != group or not re.search(only, item.name):
@@ -291,13 +293,15 @@ def _run_all(lab: Lab, group: str, only: str) -> int:
     counts = {status: sum(line.startswith(status) for line in lines) for status in ("PASS", "FAIL", "SKIP")}
     if not lines:
         raise RuntimeError(f"no check has a name like {only!r}")
+    if not only and len(lines) != count:
+        raise RuntimeError(f"{len(lines)} checks ran, but this group has {count}")
     print(f"{len(lines)} checks: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped")
     print(f"evidence: {lab.evidence}")
-    return 1 if counts["FAIL"] else 0
+    return 0 if counts["PASS"] == len(lines) else 1  # a skipped check proves nothing
 
 
-def run_group(programs: dict[str, Path], group: str, only: str) -> int:
-    """Run the checks of one group on this computer. Return the exit code."""
+def run_group(programs: dict[str, Path], group: str, count: int, only: str) -> int:
+    """Run the checks of one group on this computer, which are `count` without `only`. Return the exit code."""
     if port_is_open():
         raise RuntimeError("another program uses port 443")
     evidence = Path(os.environ.get("EVIDENCE_DIR") or tempfile.mkdtemp(prefix="verify-evidence-")).resolve()
@@ -306,7 +310,7 @@ def run_group(programs: dict[str, Path], group: str, only: str) -> int:
     with tempfile.TemporaryDirectory(prefix="verify work ", ignore_cleanup_errors=True) as work:
         lab = Lab(programs, evidence, Path(work))
         try:
-            return _run_all(lab, group, only)
+            return _run_all(lab, group, count, only)
         finally:
             lab.restore()
 
@@ -318,7 +322,7 @@ def main() -> int:
     parser.add_argument("--only", default="", help="run only the checks whose name matches this expression")
     options = parser.parse_args()
     require_disposable_computer(options.disposable_computer)
-    return run_group({"the program": options.exe}, "windows", options.only)
+    return run_group({"the program": options.exe}, "windows", CHECK_COUNT, options.only)
 
 
 def finish(run: Callable[[], int]) -> None:

@@ -190,7 +190,7 @@ main() {
     run_groups
     echo "$(wc -l <"$evidence/results.tsv") checks: $(count_of PASS) passed, $(count_of FAIL) failed, $(count_of SKIP) skipped"
     echo "evidence: $evidence"
-    [ "$(count_of FAIL)" -eq 0 ]
+    [ "$(count_of PASS)" -eq "$(wc -l <"$evidence/results.tsv")" ] # a skipped check proves nothing
 }
 
 main "$@"
