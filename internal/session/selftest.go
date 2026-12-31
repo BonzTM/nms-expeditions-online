@@ -66,6 +66,23 @@ type Report struct {
 // Passed reports whether the game will get the expedition.
 func (r Report) Passed() bool { return len(r.Problems) == 0 }
 
+// Warning is one text about all real servers that failed, or empty. They mostly fail for
+// one reason, so it has only the first one.
+func (r Report) Warning() string {
+	if len(r.Warnings) == 0 {
+		return ""
+	}
+	first := r.Warnings[0]
+	if len(r.Warnings) == 1 {
+		return first.Message()
+	}
+	hosts := make([]string, len(r.Warnings))
+	for i, warning := range r.Warnings {
+		hosts[i] = warning.Host
+	}
+	return fmt.Sprintf("The real servers %s do not answer.\nThe reason of the first: %v", strings.Join(hosts, ", "), first.Err)
+}
+
 // Message says what is wrong and what the player can do. It can have several lines.
 func (f Finding) Message() string {
 	switch f.Check {

@@ -301,3 +301,16 @@ func TestLookupStopsWhenTheContextIsCancelled(t *testing.T) {
 		}
 	})
 }
+
+func TestMessageNamesTheHostAndTheServers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resolver := New(PublicServers())
+		resolver.dial = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("CAUSE") }
+		_, err := resolver.Lookup(t.Context(), core.GameHosts())
+		failure, ok := errors.AsType[*NoAddressError](err)
+		want := "No address for merged-nms-auth.nomanssky.com. The DNS servers 8.8.8.8 and 1.1.1.1 did not give one."
+		if !ok || failure.Message() != want || !strings.Contains(err.Error(), "CAUSE") {
+			t.Errorf("error = %v", err)
+		}
+	})
+}
