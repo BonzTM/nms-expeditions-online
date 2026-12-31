@@ -30,7 +30,17 @@ type Response struct {
 //
 // An answer with a length and chunked loses the length. An answer without a length gets
 // one. No other line changes. Read nothing more from the connection afterwards.
+//
+// Every error is an *UpstreamError.
 func ReadResponse(r *bufio.Reader, request *Request) (*Response, error) {
+	response, err := readFinalResponse(r, request)
+	if err != nil {
+		return nil, &UpstreamError{Err: err}
+	}
+	return response, nil
+}
+
+func readFinalResponse(r *bufio.Reader, request *Request) (*Response, error) {
 	for range MaxInformational + 1 {
 		response, err := readAnyResponse(r, request)
 		if errors.Is(err, io.EOF) {
@@ -112,7 +122,7 @@ func (r *Response) read(source *bufio.Reader, size int, method string, f framing
 	}
 	r.Close = parsed.Close
 	if hasBody(method, r.StatusCode) {
-		if r.Body, err = readBody(parsed.Body); err != nil {
+		if r.Body, err = readBody(source, parsed.Body); err != nil {
 			return err
 		}
 		r.chunked = f.chunked

@@ -16,6 +16,7 @@ type RequestHead struct {
 	framing framing
 	request Request
 	parsed  *http.Request
+	source  *bufio.Reader
 	// expects is true when the client waits for a 100 answer before it sends the body.
 	expects bool
 }
@@ -42,11 +43,14 @@ type Request struct {
 // The error is io.EOF when the client closed the connection between two requests. After
 // every error the connection must close, with the answer that ClientStatus names.
 func ReadRequestHead(r *bufio.Reader, serverName string) (*RequestHead, error) {
+	if err := skipEmptyLines(r); err != nil {
+		return nil, err
+	}
 	h, size, err := nextHead(r)
 	if err != nil {
 		return nil, err
 	}
-	received := &RequestHead{head: h}
+	received := &RequestHead{head: h, source: r}
 	if err = received.request.parseLine(h.start); err != nil {
 		return nil, err
 	}
@@ -61,6 +65,35 @@ func ReadRequestHead(r *bufio.Reader, serverName string) (*RequestHead, error) {
 	}
 	received.expects = received.expectsContinue()
 	return received, nil
+}
+
+// maxEmptyLines is the number of empty lines that a client may send before a request.
+const maxEmptyLines = 2
+
+// skipEmptyLines implements the robustness rule of RFC 9112 section 2.2: old clients send
+// a line end after the body of a POST. It drops only complete line ends in front of a
+// request line, so no byte of a request can disappear. They are not part of the kept head.
+func skipEmptyLines(r *bufio.Reader) error {
+	for range maxEmptyLines {
+		first, err := r.Peek(1)
+		if err != nil {
+			return peekError(err, len(first))
+		}
+		if first[0] != '\r' {
+			return nil
+		}
+		pair, err := r.Peek(2)
+		if err != nil {
+			return peekError(err, len(pair))
+		}
+		if pair[1] != '\n' {
+			return ErrLineBreak
+		}
+		if _, err := r.Discard(2); err != nil {
+			return peekError(err, len(pair))
+		}
+	}
+	return nil
 }
 
 func (r *Request) parseLine(line string) error {
@@ -81,17 +114,16 @@ func (r *Request) parseLine(line string) error {
 
 // isTarget accepts the forms that a client sends to an origin server. The absolute form
 // names a second host, and CONNECT asks for a tunnel.
+//
+// Bytes above ASCII are not allowed by RFC 9112, but curl sends them and 1.1.x forwards
+// them. url.ParseRequestURI, which net/http uses too, refuses control characters, DEL and
+// a bad escape such as /100%.
 func isTarget(method, target string) bool {
 	if target == "*" {
 		return method == http.MethodOptions
 	}
-	if method == http.MethodConnect || !strings.HasPrefix(target, "/") {
+	if method == http.MethodConnect || !strings.HasPrefix(target, "/") || strings.Contains(target, "#") {
 		return false
-	}
-	for i := range len(target) {
-		if target[i] <= ' ' || target[i] >= 0x7f || target[i] == '#' {
-			return false
-		}
 	}
 	_, err := url.ParseRequestURI(target)
 	return err == nil
@@ -131,20 +163,23 @@ func (h *RequestHead) parse(r *bufio.Reader, size int) error {
 	if err != nil {
 		return ErrFraming
 	}
-	length := h.framing.length
-	if !h.framing.chunked {
-		length = max(length, 0) // a request without a length has no body
-	}
-	same := before-r.Buffered() == size &&
-		parsed.Method == h.request.Method &&
-		parsed.RequestURI == h.request.Target &&
-		parsed.Host == h.head.values("host")[0] &&
-		h.framing.matches(parsed.TransferEncoding, parsed.ContentLength, length)
-	if !same {
+	if before-r.Buffered() != size || !h.agrees(parsed) {
 		return ErrFraming
 	}
 	h.parsed = parsed
 	return nil
+}
+
+// agrees compares the kept lines with what net/http understood.
+func (h *RequestHead) agrees(parsed *http.Request) bool {
+	length := h.framing.length
+	if !h.framing.chunked {
+		length = max(length, 0) // a request without a length has no body
+	}
+	return parsed.Method == h.request.Method &&
+		parsed.RequestURI == h.request.Target &&
+		parsed.Host == h.head.values("host")[0] &&
+		h.framing.matches(parsed.TransferEncoding, parsed.ContentLength, length)
 }
 
 // matches compares the kept lines with what net/http found.
@@ -160,7 +195,7 @@ func (h *RequestHead) ReadBody(client io.Writer) (*Request, error) {
 			return nil, fmt.Errorf("proxy: send 100 Continue: %w", err)
 		}
 	}
-	body, err := readBody(h.parsed.Body)
+	body, err := readBody(h.source, h.parsed.Body)
 	if err != nil {
 		return nil, err
 	}

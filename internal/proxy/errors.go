@@ -20,8 +20,8 @@ func badRequest(reason string) error { return &refusal{http.StatusBadRequest, re
 
 func tooLarge(reason string) error { return &refusal{http.StatusRequestEntityTooLarge, reason} }
 
-// The reasons to refuse a message. ClientStatus gives the answer to a bad request.
-// After a bad answer from upstream the client gets 502, whatever the reason.
+// The reasons to refuse a message. ClientStatus gives the answer to the client.
+// In an UpstreamError they describe the answer of the server, and the client gets 502.
 var (
 	ErrHeadTooLarge    = tooLarge("the head is too large")
 	ErrBodyTooLarge    = tooLarge("the body is too large")
@@ -45,9 +45,28 @@ var (
 	ErrInformational = badRequest("too many informational answers, or a switch of the protocol")
 )
 
-// ClientStatus returns the status for the client after a request failed with err: 400 or
-// 413. It returns 0 when the connection is over and nobody waits for an answer.
+// UpstreamError is a failure on the side of the upstream server. ReadResponse returns
+// only this type. A caller can also use it for a failed connection to that server.
+type UpstreamError struct{ Err error }
+
+func (e *UpstreamError) Error() string { return "upstream: " + e.Err.Error() }
+
+func (e *UpstreamError) Unwrap() error { return e.Err }
+
+func (e *UpstreamError) status() int {
+	if failure, ok := errors.AsType[net.Error](e.Err); ok && failure.Timeout() {
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusBadGateway
+}
+
+// ClientStatus returns the status that the client gets after err: 400 or 413 for its own
+// request, and 502 or 504 for an UpstreamError. It returns 0 when the connection of the
+// client is over and nobody waits for an answer.
 func ClientStatus(err error) int {
+	if upstream, ok := errors.AsType[*UpstreamError](err); ok {
+		return upstream.status()
+	}
 	if refused, ok := errors.AsType[*refusal](err); ok {
 		return refused.status
 	}
@@ -55,13 +74,4 @@ func ClientStatus(err error) int {
 		return http.StatusBadRequest
 	}
 	return 0
-}
-
-// bodyError separates a broken connection from a malformed body. net/http has no types
-// for the second one, and its text can quote the message.
-func bodyError(err error) error {
-	if _, ok := errors.AsType[net.Error](err); ok || errors.Is(err, io.ErrUnexpectedEOF) {
-		return err
-	}
-	return ErrBody
 }
