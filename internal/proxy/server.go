@@ -55,12 +55,29 @@ func (s *Server) Stop() error {
 	}
 }
 
+// closeAtEnd closes the listener when ctx ends, which wakes a blocked Accept. The returned
+// function closes it in every other case, and returns only when it is closed.
+func closeAtEnd(ctx context.Context, listener net.Listener) func() {
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		closeQuietly(listener)
+	})
+	return func() {
+		if stop() {
+			closeQuietly(listener)
+			return
+		}
+		<-closed
+	}
+}
+
 // accept serves connections until the listener closes, and waits for all of them. A
 // failure to accept, such as too many open files, does not end the loop.
 func accept(ctx context.Context, listener net.Listener, console Console, handle handler) {
-	defer context.AfterFunc(ctx, func() { closeQuietly(listener) })()
 	var open sync.WaitGroup
 	defer open.Wait()
+	defer closeAtEnd(ctx, listener)()
 	slots := make(chan struct{}, MaxConnections)
 	for failed := false; ; {
 		conn, err := listener.Accept()

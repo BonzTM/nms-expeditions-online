@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -402,6 +403,38 @@ func TestSlowClientIsServed(t *testing.T) {
 	})
 }
 
+// A client that reads slowly gets a large answer, although it needs more than 30 seconds.
+func TestSlowReaderGetsTheCompleteAnswer(t *testing.T) {
+	body := `{"SeasonId":7,"x":"` + strings.Repeat("a", 1<<20) + `"}`
+	inBubble(t, func(c *proxy.GameConfig) {
+		expedition, err := core.ParseExpedition([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Expedition = expedition
+		closed := listen(t) // nobody answers there, so the proxy answers alone
+		c.Upstream.Port = netip.MustParseAddrPort(closed.Addr().String()).Port()
+		_ = closed.Close()
+	}, func(t *testing.T, _ *proxy.Server, listener *pipes, config *tls.Config, _ *lines) {
+		t.Helper()
+		conn := listener.dial()
+		defer conn.Close()
+		secure := tls.Client(conn, config)
+		if _, err := io.WriteString(secure, request("GET", "/season", core.HostStatic, "Connection: close")); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		var got bytes.Buffer
+		for err := error(nil); err == nil; { // 64 KiB in 10 seconds
+			time.Sleep(2500 * time.Millisecond)
+			_, err = io.CopyN(&got, secure, 16<<10)
+		}
+		if !strings.HasSuffix(got.String(), "\r\n\r\n"+body) || time.Since(started) < 2*time.Minute {
+			t.Errorf("got %d bytes after %v", got.Len(), time.Since(started))
+		}
+	})
+}
+
 func readFull(r io.Reader, data []byte) bool {
 	_, err := io.ReadFull(r, data)
 	return err == nil
@@ -432,6 +465,58 @@ func TestStopDoesNotWaitForeverForTheConsole(t *testing.T) {
 		}
 		close(console.release)
 	})
+}
+
+// stubborn is a listener whose Accept fails while it is still open. Its Close is slow, so
+// that nobody can miss a stop that does not wait for it.
+type stubborn struct {
+	net.Listener
+	fails  <-chan struct{}
+	err    error
+	closed atomic.Bool
+}
+
+func (s *stubborn) Accept() (net.Conn, error) { <-s.fails; return nil, s.err }
+
+func (s *stubborn) Close() error {
+	time.Sleep(100 * time.Millisecond)
+	s.closed.Store(true)
+	return nil
+}
+
+func TestStopAlwaysClosesTheListener(t *testing.T) {
+	u := newUpstream(t)
+	for name, tt := range map[string]struct {
+		err    error
+		before bool // Accept fails before the stop
+	}{
+		"temporary failure in the stop": {syscall.EMFILE, false},
+		"accept ended before the stop":  {net.ErrClosed, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				config, _, _ := gameConfig(t, u)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				listener := &stubborn{fails: ctx.Done(), err: tt.err}
+				if tt.before {
+					failed := make(chan struct{})
+					close(failed)
+					listener.fails = failed
+				}
+				config.Listener = listener
+				server, err := proxy.StartGame(ctx, config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				cancel()
+				if err := server.Stop(); err != nil || !listener.closed.Load() {
+					t.Errorf("Stop = %v, closed = %t", err, listener.closed.Load())
+				}
+			})
+		})
+	}
 }
 
 func TestAcceptFailureDoesNotEndTheServer(t *testing.T) {
