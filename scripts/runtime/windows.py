@@ -6,49 +6,32 @@ Usage: python scripts/runtime/windows.py <NMSExpeditionsOnline.exe> --disposable
 It needs administrator rights. It changes the hosts file, the certificate store of the machine
 and the addresses of the loopback interface, and it restores them.
 
-Isolation: 8.8.8.8, 1.1.1.1 and the test addresses become addresses of this computer. Windows
-delivers a packet for its own address itself, so a question to 8.8.8.8 reaches the fake server
-and never the network. The answer names 203.0.113.10, which is also local, and is reserved for
-documentation, so no router forwards it. The driver proves this before the program starts.
+isolation_windows.py keeps the program away from the real servers, and proves it before the start.
 
 Exit 0: every check passed. Exit 1: a check failed. Exit 2: it could not run.
 """
 
 import argparse
-import ctypes
 import json
 import os
 import re
 import shutil
 import socket
 import ssl
-import struct
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 import fakes
 from console_windows import ConsoleProgram, PipedProgram
+from isolation_windows import HOSTS_FILE, SYSTEM, Isolation, command, require_disposable_computer, text_of
 from menu import Menu, end_of, wait_until
 from report import CHECKS, check, require, run_check
 
-SYSTEM = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
-HOSTS_FILE = SYSTEM / "drivers" / "etc" / "hosts"
 CA_NAME = "NMS Expedition Proxy CA"
-LOOPBACK_INDEX = "1"
-ADDRESSES = (fakes.FIRST_DNS, fakes.SECOND_DNS, fakes.UPSTREAM, fakes.DECOY, "203.0.113.20")
 EXPEDITION = {"SeasonId": 7, "Hash": 9007199254740995, "StartTimeUTC": 1, "EndTimeUTC": 2, "Name": "é<&"}
-
-
-def _command(*arguments: object, seconds: float = 60) -> subprocess.CompletedProcess:
-    return subprocess.run([str(item) for item in arguments], capture_output=True, timeout=seconds)
-
-
-def _text(done: subprocess.CompletedProcess) -> str:
-    return (done.stdout + done.stderr).decode("utf-8", "replace")
 
 
 def port_is_open(port: int = 443, address: str = "127.0.0.1") -> bool:
@@ -62,61 +45,38 @@ def proxy_cas() -> list[bytes]:
     return [der for der, _, _ in ssl.enum_certificates("ROOT") if CA_NAME.encode() in der]
 
 
+def _install(exe: Path, folder: Path) -> Path:
+    folder.mkdir()
+    (folder / "SEASON_DATA_CACHE.JSON").write_text(json.dumps(EXPEDITION), encoding="utf-8")
+    return Path(shutil.copy(exe.resolve(strict=True), folder / exe.name))
+
+
 class Lab:
-    def __init__(self, exe: Path, evidence: Path, work: Path) -> None:
+    def __init__(self, programs: dict[str, Path], evidence: Path, work: Path) -> None:
+        """Each program gets a folder with an expedition file. The first one is in use."""
         self.evidence = evidence
-        self.exe = work / exe.name
-        shutil.copy(exe, self.exe)
-        (work / "SEASON_DATA_CACHE.JSON").write_text(json.dumps(EXPEDITION), encoding="utf-8")
+        self.installed = {
+            name: _install(exe, work / f"program {number}") for number, (name, exe) in enumerate(programs.items())
+        }
+        self.exe = next(iter(self.installed.values()))
         self.original_hosts = HOSTS_FILE.read_bytes()
         self.notes: list[str] = []
         self.programs: list[Menu] = []
-        self._add_addresses()
-        self.dns = [fakes.FakeDNS(fakes.FIRST_DNS), fakes.FakeDNS(fakes.SECOND_DNS)]
-        self.upstream = fakes.FakeUpstream(work / "keys")
-        self._require_isolation()
+        self.isolation = Isolation(work / "keys")
+        self.upstream = self.isolation.upstream
         self._change_trust("-addstore", "-f", "Root", self.upstream.ca_file)
 
-    def _add_addresses(self) -> None:
-        for address in ADDRESSES:
-            done = _command(
-                *(SYSTEM / "netsh.exe", "interface", "ipv4", "add", "address", LOOPBACK_INDEX, address),
-                *("255.255.255.255", "store=active", "skipassource=true"),
-            )
-            if done.returncode:
-                raise RuntimeError(f"cannot add {address} to the loopback interface: {_text(done)}")
-        if not wait_until(lambda: all(map(_can_bind, ADDRESSES)), 20):
-            raise RuntimeError("the new addresses of the loopback interface do not work")
-
-    def _require_isolation(self) -> None:
-        """Ask both DNS addresses for a name that nobody else could know."""
-        for server in self.dns:
-            name = f"proof-{os.getpid()}-{time.time_ns()}.test"
-            labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
-            query = struct.pack("!6H", 7, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack("!2H", 1, 1)
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-                client.settimeout(5)
-                client.sendto(query, (server.address, 53))
-                client.recv(512)
-            if name not in server.queries:
-                raise RuntimeError(f"{server.address} is not local, so the real servers are reachable")
-        before = len(self.upstream.connections)
-        socket.create_connection((fakes.UPSTREAM, 443), 5).close()
-        if not wait_until(lambda: len(self.upstream.connections) > before, 5):
-            raise RuntimeError(f"{fakes.UPSTREAM} is not local")
-
     def _change_trust(self, *arguments: object) -> None:
-        done = _command(SYSTEM / "certutil.exe", *arguments)
+        done = command(SYSTEM / "certutil.exe", *arguments)
         if done.returncode:
-            raise RuntimeError(f"certutil {arguments} failed: {_text(done)}")
+            raise RuntimeError(f"certutil {arguments} failed: {text_of(done)}")
 
     def restore(self) -> None:
         self.stop_programs()
         HOSTS_FILE.write_bytes(self.original_hosts)
-        _command(SYSTEM / "certutil.exe", "-delstore", "Root", "trusted-ca")
-        _command(SYSTEM / "certutil.exe", "-delstore", "Root", CA_NAME)
-        for address in ADDRESSES:
-            _command(SYSTEM / "netsh.exe", "interface", "ipv4", "delete", "address", LOOPBACK_INDEX, address)
+        command(SYSTEM / "certutil.exe", "-delstore", "Root", "trusted-ca")
+        command(SYSTEM / "certutil.exe", "-delstore", "Root", CA_NAME)
+        self.isolation.remove()
 
     # For each check
 
@@ -151,12 +111,12 @@ class Lab:
         """The request of the game: curl.exe of Windows uses SChannel and checks the revocation list."""
         body = self.evidence / "season.body"
         body.unlink(missing_ok=True)
-        done = _command(
+        done = command(
             *(SYSTEM / "curl.exe", "--silent", "--show-error", "--noproxy", "*", "--max-time", "30"),
             *("--output", body, "--write-out", "%{http_code} %{remote_ip}", f"https://{fakes.STATIC}/season"),
         )
-        self.note("curl.exe", _text(done))
-        require(done.returncode == 0, f"curl.exe failed with {done.returncode}: {end_of(_text(done))!r}")
+        self.note("curl.exe", text_of(done))
+        require(done.returncode == 0, f"curl.exe failed with {done.returncode}: {end_of(text_of(done))!r}")
         require(done.stdout == b"200 127.0.0.1", f"curl.exe got {done.stdout!r}")
         return json.loads(body.read_bytes())
 
@@ -178,21 +138,12 @@ class Lab:
         require(ended, "the program still runs")
 
 
-def _can_bind(address: str) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        try:
-            probe.bind((address, 0))
-        except OSError:
-            return False
-    return True
-
-
 # The checks. They run in this order.
 
 
 @check("windows", "curl.exe is the client with SChannel")
 def _schannel(lab: Lab) -> None:
-    text = _text(_command(SYSTEM / "curl.exe", "--version"))
+    text = text_of(command(SYSTEM / "curl.exe", "--version"))
     lab.note("version", text)
     require("schannel" in text.lower(), f"another TLS library: {text[:120]!r}")
 
@@ -233,7 +184,7 @@ def _strict_chain(lab: Lab) -> None:
 @check("windows", "the program listens on loopback only")
 def _loopback(lab: Lab) -> None:
     lab.start_proxy()
-    lines = _text(_command(SYSTEM / "netstat.exe", "-a", "-n", "-p", "TCP")).splitlines()
+    lines = text_of(command(SYSTEM / "netstat.exe", "-a", "-n", "-p", "TCP")).splitlines()
     ports = [line.split()[1] for line in lines if "LISTENING" in line]
     own = [address for address in ports if address.rpartition(":")[2] in ("443", "18625")]
     lab.note("listeners", own)
@@ -322,10 +273,10 @@ def _nothing_left(lab: Lab) -> None:
     require(not port_is_open(), "port 443 is still open")
 
 
-def _run_all(lab: Lab, only: str) -> int:
+def _run_all(lab: Lab, group: str, only: str) -> int:
     lines = []
     for item in CHECKS:
-        if not re.search(only, item.name):
+        if item.group != group or not re.search(only, item.name):
             continue
         lab.notes = []
 
@@ -335,7 +286,7 @@ def _run_all(lab: Lab, only: str) -> int:
 
         lines.append(run_check(item, lab, lab.evidence, details))
         lab.stop_programs()
-        _command(SYSTEM / "certutil.exe", "-delstore", "Root", CA_NAME)
+        command(SYSTEM / "certutil.exe", "-delstore", "Root", CA_NAME)
     (lab.evidence / "results.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
     counts = {status: sum(line.startswith(status) for line in lines) for status in ("PASS", "FAIL", "SKIP")}
     if not lines:
@@ -345,34 +296,41 @@ def _run_all(lab: Lab, only: str) -> int:
     return 1 if counts["FAIL"] else 0
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("exe", type=Path)
-    parser.add_argument("--disposable-computer", action="store_true")
-    parser.add_argument("--only", default="", help="run only the checks whose name matches this expression")
-    options = parser.parse_args()
-    if not options.disposable_computer:
-        raise RuntimeError("this changes the trust store and the hosts file; read the top of the file")
-    if not ctypes.windll.shell32.IsUserAnAdmin():
-        raise RuntimeError("administrator rights are necessary")
+def run_group(programs: dict[str, Path], group: str, only: str) -> int:
+    """Run the checks of one group on this computer. Return the exit code."""
     if port_is_open():
         raise RuntimeError("another program uses port 443")
     evidence = Path(os.environ.get("EVIDENCE_DIR") or tempfile.mkdtemp(prefix="verify-evidence-")).resolve()
     evidence.mkdir(parents=True, exist_ok=True)
     # The exe can stay locked for a moment after its end, so a rest of this folder is not an error.
     with tempfile.TemporaryDirectory(prefix="verify work ", ignore_cleanup_errors=True) as work:
-        lab = Lab(options.exe.resolve(strict=True), evidence, Path(work))
+        lab = Lab(programs, evidence, Path(work))
         try:
-            return _run_all(lab, options.only)
+            return _run_all(lab, group, only)
         finally:
             lab.restore()
 
 
-if __name__ == "__main__":
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("--disposable-computer", action="store_true")
+    parser.add_argument("--only", default="", help="run only the checks whose name matches this expression")
+    options = parser.parse_args()
+    require_disposable_computer(options.disposable_computer)
+    return run_group({"the program": options.exe}, "windows", options.only)
+
+
+def finish(run: Callable[[], int]) -> None:
+    """End the process with 0, 1 or 2, as the top of the file says."""
     # The names of the checks and the evidence are UTF-8, whatever the code page of the console is.
     sys.stdout.reconfigure(encoding="utf-8")
     try:
-        sys.exit(main())
+        sys.exit(run())
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(f"verify-runtime: {type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(2)
+
+
+if __name__ == "__main__":
+    finish(main)
