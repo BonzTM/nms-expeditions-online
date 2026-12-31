@@ -24,8 +24,6 @@ const (
 	lifetime = 48 * time.Hour
 	// backdate allows a clock that goes back a little during the run.
 	backdate = time.Hour
-
-	revocationListURL = "http://" + core.RevocationListAddress + "/crl"
 )
 
 // Identity is the key material of one run. It is only in memory, and nobody changes it
@@ -38,8 +36,11 @@ type Identity struct {
 	// Thumbprint is the SHA-1 hash of CA. The Windows store finds the certificate by it.
 	Thumbprint [sha1.Size]byte
 	// RevocationList is the empty list of the CA, in DER form. Windows asks for it at
-	// core.RevocationListAddress with the path /crl.
+	// core.RevocationListAddress with RevocationPath.
 	RevocationList []byte
+	// RevocationPath is /crl/ and the serial number of the CA in hexadecimal digits. It is
+	// different in each run, because Windows can cache a list by its address.
+	RevocationPath string
 }
 
 // Generate makes a new CA, a server certificate for the game hosts and an empty
@@ -62,6 +63,7 @@ func Generate(now time.Time) (*Identity, error) {
 		CA:             made.ca,
 		Thumbprint:     sha1.Sum(made.ca), //nolint:gosec // see the import
 		RevocationList: made.revocationList,
+		RevocationPath: made.revocationPath,
 	}, nil
 }
 
@@ -69,10 +71,12 @@ func Generate(now time.Time) (*Identity, error) {
 type issued struct {
 	ca, revocationList []byte
 	servers            [][]byte
+	revocationPath     string
 }
 
-// issue makes a CA and signs one certificate for each template. The key of the CA is a
-// local variable, so nobody can sign with it after the return.
+// issue makes a CA and signs one certificate for each template. It writes the address of
+// the revocation list into each template, because that has the serial number of the CA. The
+// key of the CA is a local variable, so nobody can sign with it after the return.
 func issue(now time.Time, serverKey *rsa.PublicKey, templates ...*x509.Certificate) (*issued, error) {
 	key, err := rsa.GenerateKey(rand.Reader, keyBits)
 	if err != nil {
@@ -88,7 +92,9 @@ func issue(now time.Time, serverKey *rsa.PublicKey, templates ...*x509.Certifica
 	if err != nil {
 		return nil, fmt.Errorf("read the CA certificate: %w", err)
 	}
+	made.revocationPath = "/crl/" + ca.SerialNumber.Text(16)
 	for _, template := range templates {
+		template.CRLDistributionPoints = []string{"http://" + core.RevocationListAddress + made.revocationPath}
 		var server []byte
 		if server, err = x509.CreateCertificate(rand.Reader, template, ca, serverKey, key); err != nil {
 			return nil, fmt.Errorf("sign the server certificate: %w", err)
@@ -135,6 +141,5 @@ func serverTemplate(now time.Time, hosts []string) *x509.Certificate {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		CRLDistributionPoints: []string{revocationListURL},
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/x509"
+	"fmt"
 	"maps"
 	"net"
 	"slices"
@@ -143,7 +144,10 @@ func TestServerCertificate(t *testing.T) {
 	if len(server.AuthorityKeyId) == 0 || !bytes.Equal(server.AuthorityKeyId, made.ca.SubjectKeyId) {
 		t.Errorf("authority key = %X, want %X", server.AuthorityKeyId, made.ca.SubjectKeyId)
 	}
-	if !slices.Equal(server.CRLDistributionPoints, []string{"http://127.0.0.1:18625/crl"}) {
+	if made.RevocationPath != fmt.Sprintf("/crl/%x", made.ca.SerialNumber) {
+		t.Errorf("path of the revocation list = %q, serial number of the CA = %x", made.RevocationPath, made.ca.SerialNumber)
+	}
+	if !slices.Equal(server.CRLDistributionPoints, []string{"http://127.0.0.1:18625" + made.RevocationPath}) {
 		t.Errorf("revocation list at %q", server.CRLDistributionPoints)
 	}
 	checkKey(t, server)
@@ -181,6 +185,10 @@ func TestEachRunHasNewKeys(t *testing.T) {
 	if bytes.Equal(first.ca.RawSubjectPublicKeyInfo, second.ca.RawSubjectPublicKeyInfo) ||
 		bytes.Equal(first.server.RawSubjectPublicKeyInfo, second.server.RawSubjectPublicKeyInfo) {
 		t.Error("two runs have the same key")
+	}
+	// Windows can cache a list by its address and use it for the next run.
+	if first.RevocationPath == second.RevocationPath {
+		t.Errorf("two runs have the revocation list at %s", first.RevocationPath)
 	}
 	if err := verify(second.ca, first.server, core.HostAuth, testTime); err == nil {
 		t.Error("the CA of one run accepts the certificate of another run")
