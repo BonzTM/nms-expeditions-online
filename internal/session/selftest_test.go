@@ -2,7 +2,10 @@ package session_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
@@ -114,17 +117,78 @@ func TestSelfTestComparesTheExpedition(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setup := newSetup(t, false)
-			adapter, ok := setup.adapters.Proxy.(proxyAdapter)
-			if !ok {
-				t.Fatal("no adapter")
-			}
-			setup.adapters.Proxy = otherExpedition{adapter, change}
+			setup.adapters.Proxy = otherExpedition{proxyOf(t, setup), change}
 			report := selfTest(t, setup)
 			requireFindings(t, report.Problems, session.CheckSeason, []string{core.HostStatic})
 			if text := report.Problems[0].Message(); !strings.Contains(text, "did not return the chosen expedition (status 200)") {
 				t.Errorf("message = %s", text)
 			}
 		})
+	}
+}
+
+// failingGame sends the right expedition with the wrong status.
+type failingGame struct{ proxyAdapter }
+
+type httpServer struct{ *httptest.Server }
+
+func (s httpServer) Stop() error { s.Close(); return nil }
+
+func (failingGame) StartGame(_ context.Context, c session.GameServer) (session.Server, error) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		if _, err := w.Write(c.Expedition.Body); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	_ = server.Listener.Close()
+	server.Listener, server.TLS = c.Listener, &tls.Config{Certificates: []tls.Certificate{c.Certificate}}
+	server.StartTLS()
+	return httpServer{server}, nil
+}
+
+func TestSelfTestChecksTheStatus(t *testing.T) {
+	setup := newSetup(t, false)
+	setup.adapters.Proxy = failingGame{proxyOf(t, setup)}
+	report := selfTest(t, setup)
+	requireFindings(t, report.Problems, session.CheckSeason, []string{core.HostStatic})
+	if text := report.Problems[0].Message(); !strings.Contains(text, "(status 502)") {
+		t.Errorf("message = %s", text)
+	}
+}
+
+func proxyOf(t *testing.T, setup *setup) proxyAdapter {
+	t.Helper()
+	adapter, ok := setup.adapters.Proxy.(proxyAdapter)
+	if !ok {
+		t.Fatal("no adapter")
+	}
+	return adapter
+}
+
+// otherList serves another revocation list, or none at the address of the certificate.
+type otherList struct {
+	proxyAdapter
+	change func(*session.RevocationServer)
+}
+
+func (o otherList) StartRevocation(ctx context.Context, c session.RevocationServer) (session.Server, error) {
+	o.change(&c)
+	return o.proxyAdapter.StartRevocation(ctx, c)
+}
+
+func TestSelfTestComparesTheRevocationList(t *testing.T) {
+	for want, change := range map[string]func(*session.RevocationServer){
+		"(status 404)": func(c *session.RevocationServer) { c.Path = "/crl" },
+		"(status 200)": func(c *session.RevocationServer) { c.List = append(slices.Clone(c.List), 0) },
+	} {
+		setup := newSetup(t, true)
+		setup.adapters.Proxy = otherList{proxyOf(t, setup), change}
+		report := selfTest(t, setup)
+		if len(report.Problems) != 2 { // the store does not have the CA either
+			t.Fatalf("problems = %+v", report.Problems)
+		}
+		requireFindings(t, report.Problems[1:], session.CheckRevocation, []string{core.RevocationListAddress}, want)
 	}
 }
 
@@ -147,6 +211,22 @@ func TestSelfTestNeedsARunningProxy(t *testing.T) {
 		mustStart(t, s)
 		mustStop(t, s)
 	}
+}
+
+func TestSelfTestDuringTheStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newComputer()
+		s := c.session(true)
+		release := c.hold(stepCertify)
+		var group sync.WaitGroup
+		group.Go(func() { mustStart(t, s) })
+		synctest.Wait()
+		_, err := s.SelfTest(t.Context())
+		requireProblem(t, err, session.ProblemNotRunning)
+		release()
+		group.Wait()
+		mustStop(t, s)
+	})
 }
 
 // A stop or the end of the context ends the self-test at once. A half result would look
@@ -186,10 +266,15 @@ func TestSelfTestIsInterrupted(t *testing.T) {
 }
 
 // slowChecks never answers, so only the limits end the self-test.
-type slowChecks struct{ fakeProxy }
+type slowChecks struct {
+	fakeProxy
+	took chan time.Duration
+}
 
-func (slowChecks) Check(ctx context.Context, _ session.Upstream, _ string) error {
+func (s slowChecks) Check(ctx context.Context, _ session.Upstream, _ string) error {
+	started := time.Now()
 	<-ctx.Done()
+	s.took <- time.Since(started)
 	return ctx.Err()
 }
 
@@ -202,8 +287,10 @@ func TestSelfTestHasALimit(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
+		checks := make(chan time.Duration, 4)
 		s := session.New(session.Adapters{
-			Resolver: c, TrustStore: fakeStore{c}, Certificates: c.certify, Proxy: slowChecks{fakeProxy{c}}, Console: silent{},
+			Resolver: c, TrustStore: fakeStore{c}, Certificates: c.certify, Console: silent{},
+			Proxy: slowChecks{fakeProxy{c}, checks},
 		}, system)
 		mustStart(t, s)
 		started := time.Now()
@@ -213,6 +300,11 @@ func TestSelfTestHasALimit(t *testing.T) {
 		}
 		if took := time.Since(started); took != 10*time.Second {
 			t.Errorf("the self-test took %v", took)
+		}
+		for range 4 {
+			if took := <-checks; took != 5*time.Second {
+				t.Errorf("the check of a real server took %v, want 5s", took)
+			}
 		}
 		mustStop(t, s)
 		synctest.Wait()

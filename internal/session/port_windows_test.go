@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"syscall"
@@ -63,6 +64,31 @@ func TestNobodyCanShareThePort(t *testing.T) {
 	if other, err := listenShared(t.Context(), own.Addr().String()); err == nil {
 		_ = other.Close()
 		t.Errorf("another program can also listen on port %d", port)
+	}
+}
+
+// isWine finds a function that only Wine has.
+func isWine() bool { return syscall.NewLazyDLL("ntdll.dll").NewProc("wine_get_version").Find() == nil }
+
+// A VPN that listens only on its own address does not disturb the proxy. A program on all
+// addresses does. Wine asks the kernel of Linux, which refuses both.
+func TestPortOnAnotherAddress(t *testing.T) {
+	if isWine() {
+		t.Skip("Wine does not have the rules of Windows for a shared port")
+	}
+	for address, busy := range map[string]bool{"127.0.0.2:0": false, "0.0.0.0:0": true} {
+		other, err := net.Listen("tcp4", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, err := session.ThisSystem().Listen(t.Context(), netip.MustParseAddrPort(other.Addr().String()).Port())
+		if errors.Is(err, session.ErrPortBusy) != busy || err != nil != busy {
+			t.Errorf("with a program on %s: Listen = %v, want busy = %v", address, err, busy)
+		}
+		if err == nil {
+			_ = own.Close()
+		}
+		_ = other.Close()
 	}
 }
 

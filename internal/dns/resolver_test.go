@@ -195,6 +195,49 @@ func readRequest(conn net.Conn) []byte {
 	return buffer[:n]
 }
 
+// UDP can lose a packet. The same query goes again, and one lost packet costs 2 seconds.
+func TestLookupRepeatsALostQuery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		got, err := pipeResolver(func(server string, conn net.Conn) {
+			lost, request := readRequest(conn), readRequest(conn)
+			if request == nil {
+				return // the lookup gave up, and its result fails the test
+			}
+			if server != "8.8.8.8:53" || !bytes.Equal(lost, request) {
+				t.Errorf("%s got %x and then %x", server, lost, request)
+				return
+			}
+			if _, err := conn.Write(goodReply(request)); err != nil {
+				t.Errorf("send the reply: %v", err)
+			}
+		}).Lookup(t.Context(), core.GameHosts())
+		checkAll(t, got, err)
+		if took := time.Since(start); took != 2*time.Second {
+			t.Errorf("took %v, want 2s", took)
+		}
+	})
+}
+
+// A slow reply to the first query still counts after the second one.
+func TestLookupAcceptsALateReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		got, err := pipeResolver(func(_ string, conn net.Conn) {
+			request := readRequest(conn)
+			readRequest(conn)
+			time.Sleep(time.Second)
+			if _, err := conn.Write(goodReply(request)); err != nil {
+				t.Errorf("send the reply: %v", err)
+			}
+		}).Lookup(t.Context(), core.GameHosts())
+		checkAll(t, got, err)
+		if took := time.Since(start); took != 3*time.Second {
+			t.Errorf("took %v, want 3s", took)
+		}
+	})
+}
+
 // AC-8: four names in parallel and 5 seconds for each server give 10 seconds, not 40.
 func TestLookupStopsAfterTenSecondsOfSilence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

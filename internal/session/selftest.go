@@ -36,6 +36,8 @@ const (
 	CheckRedirect Check = iota + 1
 	// CheckSeason gets /season through the proxy.
 	CheckSeason
+	// CheckRevocation gets the revocation list from the own server. Only Windows needs it.
+	CheckRevocation
 	// CheckUpstream connects to a real server.
 	CheckUpstream
 )
@@ -46,7 +48,8 @@ type Finding struct {
 	Host  string
 	// Addresses is where CheckRedirect found the host, when Err is nil.
 	Addresses []netip.Addr
-	// Status is the status of the wrong answer to CheckSeason, when Err is nil.
+	// Status is the status of the wrong answer to CheckSeason or CheckRevocation, when Err is
+	// nil.
 	Status int
 	Err    error
 }
@@ -70,6 +73,8 @@ func (f Finding) Message() string {
 		return f.redirectMessage()
 	case CheckSeason:
 		return f.seasonMessage()
+	case CheckRevocation:
+		return f.revocationMessage()
 	case CheckUpstream:
 		return fmt.Sprintf("The real server %s does not answer: %v", f.Host, f.Err)
 	default:
@@ -101,6 +106,15 @@ func (f Finding) seasonMessage() string {
 	return fmt.Sprintf("PROXY: /season failed through the local proxy: %v", f.Err)
 }
 
+func (f Finding) revocationMessage() string {
+	reason := fmt.Sprintf("%v", f.Err)
+	if f.Err == nil {
+		reason = fmt.Sprintf("the answer is not the list of this run (status %d)", f.Status)
+	}
+	return fmt.Sprintf("CERTIFICATE: The revocation list at %s failed: %s.\n"+
+		"Windows can refuse the certificate of the proxy without it.", f.Host, reason)
+}
+
 // SelfTest checks the running proxy in the way the game uses it. It takes at most 10
 // seconds. The error is an *Error: the proxy does not run, or it was stopped, or ctx ended.
 // The report is empty then.
@@ -124,13 +138,14 @@ func (s *Session) SelfTest(ctx context.Context) (Report, error) {
 
 // test does all checks at the same time. It changes nothing in the attempt.
 func (a *attempt) test(ctx context.Context) Report {
-	var redirects, season, upstream []Finding
+	var redirects, season, revocation, upstream []Finding
 	var group sync.WaitGroup
 	group.Go(func() { redirects = forEachHost(func(host string) *Finding { return a.checkRedirect(ctx, host) }) })
 	group.Go(func() { season = a.checkSeason(ctx) })
+	group.Go(func() { revocation = a.checkRevocationList(ctx) })
 	group.Go(func() { upstream = forEachHost(func(host string) *Finding { return a.checkUpstream(ctx, host) }) })
 	group.Wait()
-	return Report{Problems: append(redirects, season...), Warnings: upstream}
+	return Report{Problems: slices.Concat(redirects, season, revocation), Warnings: upstream}
 }
 
 // forEachHost checks the game hosts at the same time and keeps their order.
@@ -173,29 +188,56 @@ func (a *attempt) checkUpstream(ctx context.Context, host string) *Finding {
 }
 
 func (a *attempt) checkSeason(ctx context.Context) []Finding {
-	status, body, err := a.getSeason(ctx)
-	if err == nil && status == http.StatusOK && bytes.Equal(body, a.expedition.Body) {
-		return nil
-	}
-	return []Finding{{Check: CheckSeason, Host: core.HostStatic, Status: status, Err: err}}
-}
-
-// getSeason asks the proxy itself, also when the redirects do not work. It reads at most
-// one byte more than the expedition has.
-func (a *attempt) getSeason(ctx context.Context) (status int, body []byte, err error) {
 	roots, err := a.clientRoots()
 	if err != nil {
-		return 0, nil, err
+		return []Finding{{Check: CheckSeason, Host: core.HostStatic, Err: err}}
 	}
+	season := localFile{url: "https://" + core.HostStatic + "/season", server: a.game, roots: roots, want: a.expedition.Body}
+	return season.compare(ctx, Finding{Check: CheckSeason, Host: core.HostStatic})
+}
+
+// checkRevocationList asks as Windows does before it accepts the server certificate.
+func (a *attempt) checkRevocationList(ctx context.Context) []Finding {
+	if a.revocation == nil {
+		return nil
+	}
+	list := localFile{
+		url:    "http://" + core.RevocationListAddress + a.certificates.RevocationPath,
+		server: a.revocation, want: a.certificates.RevocationList,
+	}
+	return list.compare(ctx, Finding{Check: CheckRevocation, Host: core.RevocationListAddress})
+}
+
+// localFile is what one of the own servers must return for a URL.
+type localFile struct {
+	url    string
+	server net.Listener
+	roots  *x509.CertPool
+	want   []byte
+}
+
+// compare adds what is wrong to the finding, or returns none.
+func (f localFile) compare(ctx context.Context, finding Finding) []Finding {
+	status, body, err := f.get(ctx)
+	if err == nil && status == http.StatusOK && bytes.Equal(body, f.want) {
+		return nil
+	}
+	finding.Status, finding.Err = status, err
+	return []Finding{finding}
+}
+
+// get asks the server itself, also when the redirects do not work. It reads at most one
+// byte more than it wants.
+func (f localFile) get(ctx context.Context) (status int, body []byte, err error) {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, a.game.Addr().String())
+			return (&net.Dialer{}).DialContext(ctx, network, f.server.Addr().String())
 		},
-		TLSClientConfig:    &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+		TLSClientConfig:    &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: f.roots},
 		DisableKeepAlives:  true,
 		DisableCompression: true,
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+core.HostStatic+"/season", http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, http.NoBody)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -205,7 +247,7 @@ func (a *attempt) getSeason(ctx context.Context) (status int, body []byte, err e
 		return 0, nil, err
 	}
 	defer response.Body.Close()
-	body, err = io.ReadAll(io.LimitReader(response.Body, int64(len(a.expedition.Body))+1))
+	body, err = io.ReadAll(io.LimitReader(response.Body, int64(len(f.want))+1))
 	return response.StatusCode, body, err
 }
 

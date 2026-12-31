@@ -211,6 +211,8 @@ func (s fakeStore) Remove(ca []byte) ([]string, error) {
 	return nil, nil
 }
 
+func (fakeStore) RemovalCommand(ca []byte) string { return manualCommand + string(ca) }
+
 func (s fakeStore) RemoveLeftovers() ([]string, error) {
 	if err := s.do(stepLeftovers); err != nil {
 		return []string{manualCommand + "leftover"}, err

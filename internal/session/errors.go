@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -26,7 +27,7 @@ const (
 	ProblemLeftover
 	ProblemAddresses
 	ProblemNoRoots
-	ProblemCertificates
+	// ProblemServers means that the proxy or its certificates could not be made.
 	ProblemServers
 	ProblemTrust
 	// ProblemStopped means that Stop or the context ended the start or the self-test.
@@ -36,7 +37,8 @@ const (
 	ProblemRemoval
 	// ProblemConnections means that the CA is gone, but a connection did not end.
 	ProblemConnections
-	// ProblemStopTimeout means that the stop still runs. Nobody knows whether the CA is gone.
+	// ProblemStopTimeout means that the stop still runs. The CA can still be there if the
+	// error has commands.
 	ProblemStopTimeout
 
 	// ProblemRunning means that Start found a proxy that runs or still stops.
@@ -51,9 +53,8 @@ type Error struct {
 	Problem Problem
 	// Port is the port of ProblemPortBusy and ProblemPort.
 	Port uint16
-	// CanBeGame means that a connection of the game can block the port.
-	CanBeGame bool
-	// Commands remove the certificates of ProblemLeftover and ProblemRemoval by hand.
+	// Commands remove by hand the certificates of ProblemLeftover and ProblemRemoval, and
+	// those that can still be there after ProblemStopTimeout.
 	Commands []string
 	// Cleanup is what the undo of a failed start could not take back, or nil.
 	Cleanup *Error
@@ -90,12 +91,15 @@ func (e *Error) Message() string {
 	return text
 }
 
+// allowProgram is the next step when the system refuses something.
+const allowProgram = "\nStart this program with administrator rights, and allow it in the antivirus and the firewall."
+
 func (e *Error) summary() string {
 	switch e.Problem {
 	case ProblemPortBusy:
 		return e.busyPort()
 	case ProblemPort:
-		return fmt.Sprintf("Cannot listen on port %d: %v", e.Port, e.Err)
+		return fmt.Sprintf("Cannot listen on port %d: %v"+allowProgram, e.Port, e.Err)
 	case ProblemLeftover:
 		return fmt.Sprintf("The proxy certificate of an earlier run cannot be removed: %v", e.Err)
 	case ProblemAddresses:
@@ -104,12 +108,10 @@ func (e *Error) summary() string {
 	case ProblemNoRoots:
 		return "This system has no list of trusted certificate authorities, so the program cannot check the real game servers.\n" +
 			"Install the package ca-certificates, and then start this program again."
-	case ProblemCertificates:
-		return fmt.Sprintf("Cannot create the certificates of the proxy: %v", e.Err)
 	case ProblemServers:
 		return fmt.Sprintf("Cannot start the proxy: %v", e.Err)
 	case ProblemTrust:
-		return fmt.Sprintf("The system does not accept the certificate of the proxy: %v", e.Err)
+		return fmt.Sprintf("The system does not accept the certificate of the proxy: %v"+allowProgram, e.Err)
 	case ProblemStopped:
 		return "The proxy was stopped before it was ready."
 	case ProblemRemoval:
@@ -117,8 +119,7 @@ func (e *Error) summary() string {
 	case ProblemConnections:
 		return fmt.Sprintf("The proxy did not close all connections: %v\nClose this program before you start the proxy again.", e.Err)
 	case ProblemStopTimeout:
-		return "The proxy did not stop in time. Its certificate can still be there.\n" +
-			"Close this program. The next start of the proxy removes the certificate."
+		return e.stopTimeout()
 	case ProblemRunning:
 		return "The proxy is still running."
 	case ProblemNotRunning:
@@ -128,10 +129,18 @@ func (e *Error) summary() string {
 	}
 }
 
+func (e *Error) stopTimeout() string {
+	text := "The proxy did not stop in time. Close this program."
+	if len(e.Commands) > 0 {
+		text += "\nIts certificate can still be there. The next start of the proxy removes it, or you can do it by hand."
+	}
+	return text
+}
+
 func (e *Error) busyPort() string {
 	text := fmt.Sprintf("Port %d is already in use.\nClose any other copy of this program, web servers, VPNs, "+
 		"or other software using port %d and try again.", e.Port, e.Port)
-	if e.CanBeGame {
+	if runtime.GOOS == "windows" { // a connection of the game keeps the port busy there
 		text += "\nIf No Man's Sky is running, close the game first."
 	}
 	return text

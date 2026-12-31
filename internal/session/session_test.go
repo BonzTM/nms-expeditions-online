@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -51,7 +52,7 @@ func TestFailureAtEachStep(t *testing.T) {
 	problems := map[string]session.Problem{
 		stepListen: session.ProblemPort, stepListenCRL: session.ProblemPort,
 		stepLookup: session.ProblemAddresses, stepRoots: session.ProblemNoRoots,
-		stepCertify: session.ProblemCertificates, stepGame: session.ProblemServers,
+		stepCertify: session.ProblemServers, stepGame: session.ProblemServers,
 		stepRevocation: session.ProblemServers, stepAdd: session.ProblemTrust,
 	}
 	for i, step := range startSteps() {
@@ -331,18 +332,63 @@ func TestConnectionThatDoesNotEnd(t *testing.T) {
 	})
 }
 
-// Windows gives a closed console 5 seconds.
+// A server that did not end is not forgotten by the next start or an uninstall.
+func TestNextCallsKeepTheOldServer(t *testing.T) {
+	for name, next := range map[string]func(t *testing.T, s *session.Session) int{
+		"start": func(t *testing.T, s *session.Session) int {
+			t.Helper()
+			mustStart(t, s)
+			return 2 // the old server and the new one
+		},
+		"uninstall": func(t *testing.T, s *session.Session) int {
+			t.Helper()
+			if err := s.RemoveLeftovers(); err != nil {
+				t.Fatal(err)
+			}
+			return 1
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newComputer()
+				s := c.session(false)
+				mustStart(t, s)
+				c.plan(stepStopGame, errPlanned)
+				requireProblem(t, s.Stop(), session.ProblemConnections)
+				want := next(t, s)
+				c.plan(stepStopGame, nil)
+				c.takeEvents()
+				mustStop(t, s)
+				stops := slices.DeleteFunc(c.takeEvents(), func(step string) bool { return step != stepStopGame })
+				if len(stops) != want {
+					t.Errorf("%d servers stopped, want %d", len(stops), want)
+				}
+				c.requireClean(t)
+			})
+		})
+	}
+}
+
+// Windows gives a closed console 5 seconds. The player gets the command only while the CA
+// can still be there.
 func TestStopHasALimit(t *testing.T) {
-	for _, step := range []string{stepRemove, stepStopGame} {
+	for _, tt := range []struct {
+		step                 string
+		windows, wantCommand bool
+	}{{stepRemove, true, true}, {stepStopGame, true, false}, {stepRemove, false, false}} {
 		synctest.Test(t, func(t *testing.T) {
 			c := newComputer()
-			s := c.session(true)
+			s := c.session(tt.windows)
 			mustStart(t, s)
-			release := c.hold(step)
+			release := c.hold(tt.step)
 			started := time.Now()
-			requireProblem(t, s.Stop(), session.ProblemStopTimeout)
+			message := failureOf(t, s.Stop(), session.ProblemStopTimeout).Message()
 			if took := time.Since(started); took < 2*time.Second || took > 4*time.Second {
-				t.Errorf("%s: Stop took %v", step, took)
+				t.Errorf("%s: Stop took %v", tt.step, took)
+			}
+			if strings.Contains(message, manualCommand+"CA 1") != tt.wantCommand ||
+				strings.Contains(message, "certificate") != tt.wantCommand {
+				t.Errorf("%+v: message = %s", tt, message)
 			}
 			requireProblem(t, s.Start(t.Context(), expedition(t)), session.ProblemRunning)
 			release()
@@ -385,7 +431,7 @@ func TestBusyPort(t *testing.T) {
 				c.plan(stepListen, errBusy)
 				took, err := startIn(t, c.session(windows))
 				message := failureOf(t, err, session.ProblemPortBusy).Message()
-				if !strings.Contains(message, "Port 443 is already in use") || strings.Contains(message, closeTheGame) != windows {
+				if !strings.Contains(message, "Port 443 is already in use") || strings.Contains(message, closeTheGame) != (runtime.GOOS == "windows") {
 					t.Errorf("message = %s", message)
 				}
 				if windows && took != 4*time.Second || !windows && took != 0 {
@@ -453,23 +499,36 @@ func TestStartGetsThePortLater(t *testing.T) {
 	})
 }
 
+// Both ports share one limit, or a start could take more than the 15 seconds of AC-8.
+func TestPortsShareOneLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newComputer()
+		c.plan(stepListen, errBusy)
+		c.plan(stepListenCRL, errBusy)
+		time.AfterFunc(3*time.Second, func() { c.plan(stepListen, nil) })
+		took, err := startIn(t, c.session(true))
+		if failure := failureOf(t, err, session.ProblemPortBusy); failure.Port != 18625 || took != 4*time.Second {
+			t.Errorf("port %d after %v, want 18625 after 4s", failure.Port, took)
+		}
+	})
+}
+
 func TestMessagesSayWhatToDo(t *testing.T) {
 	cause := errors.New("CAUSE")
 	for problem, want := range map[session.Problem][]string{
-		session.ProblemPortBusy:     {"443", "copy of this program"},
-		session.ProblemPort:         {"443", "CAUSE"},
-		session.ProblemLeftover:     {"CAUSE", "COMMAND", "administrator"},
-		session.ProblemAddresses:    {"CAUSE", "UDP port 53"},
-		session.ProblemNoRoots:      {"ca-certificates"}, // AC-31
-		session.ProblemCertificates: {"CAUSE"},
-		session.ProblemServers:      {"CAUSE"},
-		session.ProblemTrust:        {"CAUSE"},
-		session.ProblemStopped:      {"stopped"},
-		session.ProblemRemoval:      {"CAUSE", "COMMAND", "administrator"},
-		session.ProblemConnections:  {"CAUSE", "Close this program"},
-		session.ProblemStopTimeout:  {"Close this program"},
-		session.ProblemRunning:      {"still running"},
-		session.ProblemNotRunning:   {"not running"},
+		session.ProblemPortBusy:    {"443", "copy of this program"},
+		session.ProblemPort:        {"443", "CAUSE", "administrator", "antivirus"},
+		session.ProblemLeftover:    {"CAUSE", "COMMAND", "administrator"},
+		session.ProblemAddresses:   {"CAUSE", "UDP port 53"},
+		session.ProblemNoRoots:     {"ca-certificates"}, // AC-31
+		session.ProblemServers:     {"CAUSE"},
+		session.ProblemTrust:       {"CAUSE", "administrator", "antivirus"},
+		session.ProblemStopped:     {"stopped"},
+		session.ProblemRemoval:     {"CAUSE", "COMMAND", "administrator"},
+		session.ProblemConnections: {"CAUSE", "Close this program"},
+		session.ProblemStopTimeout: {"Close this program"},
+		session.ProblemRunning:     {"still running"},
+		session.ProblemNotRunning:  {"not running"},
 	} {
 		failure := &session.Error{Problem: problem, Port: 443, Err: cause}
 		if problem == session.ProblemLeftover || problem == session.ProblemRemoval {

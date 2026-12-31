@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 )
 
 const (
 	serverTimeout = 5 * time.Second
+	// repeatAfter is when the same query goes again, because UDP can lose a packet.
+	repeatAfter = 2 * time.Second
 
 	// A UDP message is never larger. A smaller buffer cuts a large message on Linux, but
 	// gives an error on Windows, and then a wrong reply could end the wait.
@@ -102,12 +105,26 @@ func (r *Resolver) ask(ctx context.Context, server netip.AddrPort, name string) 
 	return address, err
 }
 
-// exchange reads until the reply to the query arrives or the connection closes.
+// exchange repeats the query until its reply arrives or the connection closes. A late
+// reply to an earlier packet counts too, because the query is the same.
 func exchange(conn net.Conn, asked query) (netip.Addr, error) {
-	if _, err := conn.Write(asked.encode()); err != nil {
-		return netip.Addr{}, err
-	}
 	buffer := make([]byte, maxMessage)
+	for {
+		if _, err := conn.Write(asked.encode()); err != nil {
+			return netip.Addr{}, err
+		}
+		if err := conn.SetReadDeadline(time.Now().Add(repeatAfter)); err != nil {
+			return netip.Addr{}, err
+		}
+		address, err := readReply(conn, asked, buffer)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return address, err
+		}
+	}
+}
+
+// readReply reads until the reply to the query arrives or the read fails.
+func readReply(conn net.Conn, asked query, buffer []byte) (netip.Addr, error) {
 	for {
 		size, err := conn.Read(buffer)
 		if err != nil {
