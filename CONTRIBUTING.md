@@ -10,7 +10,9 @@ Thank you for your help. Bug reports from players are as useful as code.
 
 ## Set Up
 
-You need Git, `make` and [uv](https://docs.astral.sh/uv/) 0.14. The runtime check also needs Docker.
+You need Git, `make`, [uv](https://docs.astral.sh/uv/) 0.14 and [Go](https://go.dev/dl/) 1.27.5. The runtime check also needs Docker.
+
+The repository has two programs until 2.0.0: Python in `nms_expeditions_online`, which is the released one, and its port to Go in `cmd` and `internal`. A change of behavior must keep both correct.
 
 ```bash
 git clone https://github.com/BonzTM/nms-expeditions-online.git
@@ -26,6 +28,7 @@ make sync
 ```bash
 make verify           # the gate: all static checks and tests
 make verify-runtime   # drives the real program in a container without a network, on Linux
+make go-verify-runtime   # the same for the Go program
 ```
 
 Run `make verify` for each change. Run `make verify-runtime` too when you change what the program does.
@@ -49,11 +52,13 @@ You do not need the game to contribute. Say in the pull request what you did not
 
 ## Make a Release (Maintainer)
 
-1. Set the version in `pyproject.toml`. Run `make lock`.
+The first number of the tag selects the program: `1.x.y` is Python. `2.x.y` is Go, and `2.x.y-rc.z` is a prerelease of it.
+
+1. For `1.x.y`, set the version in `pyproject.toml` and run `make lock`. The Go program takes its version from the tag.
 2. Move the `[Unreleased]` entries of `CHANGELOG.md` to the new version, keep the empty heading, and update the links at the end.
 3. Copy `docs/release-notes/TEMPLATE.md` to `docs/release-notes/<version>.md` and complete it.
 4. Merge to `main` after CI is green.
-5. Push a tag that is equal to the version, for example `1.1.3`. The workflow tests, builds and publishes the release.
+5. Run `scripts/check-release.sh <version>`. Then push a tag that is equal to the version, for example `1.1.3`. The workflow tests, builds and publishes the release.
 
 ## License
 
