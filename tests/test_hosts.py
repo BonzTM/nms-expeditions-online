@@ -153,9 +153,7 @@ def test_ac1_install_then_uninstall_restores_every_byte(monkeypatch, tmp_path, o
         pytest.param(USER, USER + BLOCK + b"\n", id="lf"),
         pytest.param(b"# x\r\n", b"# x\r\n" + BLOCK.replace(b"\n", b"\r\n") + b"\r\n", id="crlf"),
         pytest.param(b"# x\n# y", b"# x\n# y\n" + BLOCK, id="lf-no-final-newline"),
-        pytest.param(
-            b"# x\r\n# y", b"# x\r\n# y\r\n" + BLOCK.replace(b"\n", b"\r\n"), id="crlf-no-final-newline"
-        ),
+        pytest.param(b"# x\r\n# y", b"# x\r\n# y\r\n" + BLOCK.replace(b"\n", b"\r\n"), id="crlf-no-final-newline"),
     ],
 )
 def test_ac1_install_writes_the_exact_block(monkeypatch, tmp_path, original, expected):

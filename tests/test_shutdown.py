@@ -47,8 +47,7 @@ def test_ac16_a_signal_that_does_not_interrupt_the_read_still_ends_it(name, meth
 
 def test_a_typed_answer_survives_the_wake_timer():
     script = (
-        "from nms_expeditions_online.prompts import Prompts, StopSignals\n"
-        "print(repr(Prompts(StopSignals()).ask('? ')))"
+        "from nms_expeditions_online.prompts import Prompts, StopSignals\nprint(repr(Prompts(StopSignals()).ask('? ')))"
     )
     process = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     process.stdin.write("ans")

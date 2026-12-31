@@ -70,9 +70,7 @@ def main():
         return run_self_test(proxy, lookup=lambda _: redirected)
 
     argument = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-    app.App(
-        argument, app_dir=state / "app", make_proxy=make_proxy, self_test=self_test, trust_store=trust_store
-    ).run()
+    app.App(argument, app_dir=state / "app", make_proxy=make_proxy, self_test=self_test, trust_store=trust_store).run()
 
 
 if __name__ == "__main__":
