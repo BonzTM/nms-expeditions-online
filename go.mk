@@ -27,6 +27,9 @@ go-%: SHELL := bash
 go-%: .SHELLFLAGS := -eu -o pipefail -c
 # -modfile does not work in workspace mode.
 go-%: export GOWORK := off
+# The oldest x86-64 processors. Another value on the build computer would stop the program
+# on some of them, and give other bytes.
+go-%: export GOAMD64 := v1
 
 .PHONY: go-tidy go-tidy-check go-fmt go-fmt-check go-gen go-gen-check go-lint go-boundary-check \
 	go-vet go-test go-race go-integration go-vuln go-build go-artifact-check go-reproducible-check go-verify
