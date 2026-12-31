@@ -198,6 +198,7 @@ jobs:
       - run: make go-integration
 
   # The tests with the tag machineroot change the root store. Only a runner that is thrown away may do that.
+  # -p 1: both packages use the same store, and each one removes every CA with our name.
   go-test-windows:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -226,7 +227,7 @@ jobs:
         run: |
           uv run --no-project --python 3.15 \
             python scripts/runtime/isolation_windows.py --disposable-computer -- \
-            go test -tags machineroot -count=1 -v -run "^TestMachineRoot" ./internal/truststore/ ./internal/session/ \
+            go test -tags machineroot -count=1 -p 1 -v -run "^TestMachineRoot" ./internal/truststore/ ./internal/session/ \
             | tee machineroot.txt
           # A run without tests also ends with 0.
           test "$(grep -c '^--- PASS: TestMachineRoot' machineroot.txt)" -eq 4
