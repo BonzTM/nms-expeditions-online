@@ -12,7 +12,8 @@
 //
 // The package is stricter than the RFC in other places. It refuses the absolute form of a
 // request target, a repeated length, every transfer coding except one chunked, and an
-// escape in the target that net/http cannot decode, such as /100%.
+// escape in the target that net/http cannot decode, such as /100%. The play test (AC-33)
+// must look for a refused target: only the game can show that it never sends one.
 //
 // An answer without a length ends with the connection. crypto/tls reports a connection
 // that was cut between two records, without a close_notify, as a normal end. Such an

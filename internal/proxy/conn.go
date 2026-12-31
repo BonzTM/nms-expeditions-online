@@ -20,20 +20,10 @@ type timedConn struct {
 	net.Conn
 
 	step time.Duration
-	// end limits all steps together. It is zero without such a limit.
-	end time.Time
-}
-
-func (c *timedConn) deadline() time.Time {
-	next := time.Now().Add(c.step)
-	if !c.end.IsZero() && c.end.Before(next) {
-		return c.end
-	}
-	return next
 }
 
 func (c *timedConn) Read(data []byte) (int, error) {
-	if err := c.SetReadDeadline(c.deadline()); err != nil {
+	if err := c.SetReadDeadline(time.Now().Add(c.step)); err != nil {
 		return 0, err
 	}
 	return c.Conn.Read(data)
@@ -41,7 +31,7 @@ func (c *timedConn) Read(data []byte) (int, error) {
 
 func (c *timedConn) Write(data []byte) (written int, err error) {
 	for err == nil && written < len(data) {
-		if err = c.SetWriteDeadline(c.deadline()); err != nil {
+		if err = c.SetWriteDeadline(time.Now().Add(c.step)); err != nil {
 			break
 		}
 		var n int
