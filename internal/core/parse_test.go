@@ -107,6 +107,7 @@ func TestParseExpeditionRefuses(t *testing.T) {
 		{"bool", `{"SeasonId":true}`, core.ErrNoSeasonID, "it has no integer SeasonId"},
 		{"null SeasonId", `{"SeasonId":null}`, core.ErrNoSeasonID, "it has no integer SeasonId"},
 		{"string", `{"SeasonId":"22"}`, core.ErrNoSeasonID, "it has no integer SeasonId"},
+		{"4301 digits", `{"SeasonId":-` + strings.Repeat("1", 4301) + "}", core.ErrLongSeasonID, "its SeasonId has more than 4300 digits"},
 		{"fraction", `{"SeasonId":1.0}`, core.ErrNoSeasonID, "it has no integer SeasonId"},
 		{"exponent", `{"SeasonId":1e2}`, core.ErrNoSeasonID, "it has no integer SeasonId"},
 		{"capital exponent", `{"SeasonId":1E2}`, core.ErrNoSeasonID, "it has no integer SeasonId"},
@@ -162,4 +163,13 @@ func FuzzParseExpedition(f *testing.F) {
 			t.Errorf("the body of %q gives another expedition: %v", file, err)
 		}
 	})
+}
+
+// 1.1.3 accepts such a number, also far above 64 bits. Python refuses one more digit.
+func TestLongestSeasonID(t *testing.T) {
+	id := "-" + strings.Repeat("1", 4300)
+	got, err := core.ParseExpedition([]byte(`{"SeasonId":` + id + "}"))
+	if err != nil || got.SeasonID.String() != id {
+		t.Errorf("ParseExpedition = %d characters, %v", len(got.SeasonID), err)
+	}
 }

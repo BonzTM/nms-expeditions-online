@@ -11,10 +11,15 @@ import (
 // proxy for a body. A caller must not read more than one byte over it.
 const MaxExpeditionSize = 10 << 20
 
+// maxSeasonIDDigits is the limit of 1.1.x, which has it from Python. A shorter number is
+// accepted there, also when it does not fit in 64 bits.
+const maxSeasonIDDigits = 4300
+
 // The reasons to refuse an expedition file, with ErrNotJSON and ErrNotObject.
 var (
 	ErrExpeditionTooLarge = errors.New("it is larger than 10 MiB")
 	ErrNoSeasonID         = errors.New("it has no integer SeasonId")
+	ErrLongSeasonID       = errors.New("its SeasonId has more than 4300 digits")
 	ErrRepeatedName       = errors.New("it has a name more than once")
 )
 
@@ -58,6 +63,9 @@ func expeditionOf(body []byte) (Expedition, error) {
 	}
 	if !isInteger(values["SeasonId"]) {
 		return Expedition{}, ErrNoSeasonID
+	}
+	if len(bytes.TrimPrefix(values["SeasonId"], []byte("-"))) > maxSeasonIDDigits {
+		return Expedition{}, ErrLongSeasonID
 	}
 	return Expedition{
 		SeasonID:     values["SeasonId"],
