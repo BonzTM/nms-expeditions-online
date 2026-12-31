@@ -1,6 +1,14 @@
-"""Hosts file management — install/uninstall NMS server redirects."""
+"""Hosts file management — install/uninstall NMS server redirects.
 
+The file is handled as bytes, because its encoding and line endings belong to the user.
+Pure functions compute the new content. The functions below them do the I/O.
+"""
+
+import errno
+import io
 import os
+import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -16,22 +24,138 @@ HOSTS_ENTRIES = [
     "127.0.0.1 merged-nms-contentreport.nomanssky.com",
 ]
 
+_REDIRECTS = {tuple(entry.encode("ascii").split()) for entry in HOSTS_ENTRIES}
 
-def _atomic_write(path: str, content: str) -> None:
-    """Write to a file atomically using temp file + rename.
+_READ_ALL = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 
-    This prevents corruption from concurrent edits or interrupted writes.
-    The temp file is created in the same directory so os.replace() is atomic
-    on the same filesystem.
+# Errors of a rename, or of a temp file beside the target, when the hosts file is a mount of its own.
+_MOUNTED_FILE_ERRORS = {errno.EBUSY, errno.EXDEV, errno.EROFS}
+
+
+class _MarkerError(ValueError):
+    """The markers do not enclose exactly one block, so nobody can tell which lines are ours."""
+
+
+class _RestoreError(Exception):
+    """A write failed and the original content could not be put back."""
+
+
+# --- Pure functions: bytes in, bytes out ---
+
+
+def _split_lines(content: bytes) -> list[bytes]:
+    """Split after each LF and keep the line endings. A lone CR does not end a line for the resolver."""
+    return io.BytesIO(content).readlines()
+
+
+def _find_marker(lines: list[bytes], sentinel: str, name: str) -> int | None:
+    """Return the index of the only line with this marker, or None. Raise if it is edited or repeated."""
+    marker = sentinel.encode("ascii")
+    found = [i for i, line in enumerate(lines) if marker.lstrip(b"# ") in line]
+    for i in found:
+        if lines[i].strip() != marker:
+            raise _MarkerError(f"the {name} marker was edited (line {i + 1})")
+    if len(found) > 1:
+        numbers = ", ".join(str(i + 1) for i in found)
+        raise _MarkerError(f"the {name} marker is repeated (lines {numbers})")
+    return found[0] if found else None
+
+
+def _find_block(lines: list[bytes]) -> tuple[int, int] | None:
+    """Return the indexes of the START and END lines, or None without a block."""
+    start = _find_marker(lines, SENTINEL_START, "START")
+    end = _find_marker(lines, SENTINEL_END, "END")
+    if start is None and end is None:
+        return None
+    if start is None:
+        raise _MarkerError(f"the START marker is missing (END is on line {end + 1})")
+    if end is None:
+        raise _MarkerError(f"the END marker is missing (START is on line {start + 1})")
+    if end < start:
+        raise _MarkerError(f"the END marker is before the START marker (lines {end + 1} and {start + 1})")
+    return start, end
+
+
+def _active_redirects(lines: list[bytes]) -> set[tuple[bytes, ...]]:
+    """Return the (address, host) pairs of ours that the resolver sees in these lines."""
+    active = set()
+    for line in lines:
+        fields = line.split(b"#", 1)[0].lower().split()
+        active.update((fields[0], host) for host in fields[1:])
+    return active & _REDIRECTS
+
+
+def _has_complete_block(content: bytes) -> bool:
+    lines = _split_lines(content)
+    block = _find_block(lines)
+    return block is not None and _active_redirects(lines[block[0] : block[1]]) == _REDIRECTS
+
+
+def _add_block(content: bytes, default_newline: bytes) -> bytes:
+    """Append the block, or renew an incomplete one in its place.
+
+    If the content has no final newline, the block gets none either. _remove_block
+    uses this to give back the exact original.
     """
-    dir_name = os.path.dirname(path)
-    fd, tmp_path = tempfile.mkstemp(dir=dir_name, prefix=".hosts_tmp_")
+    if _has_complete_block(content):
+        return content
+    lines = _split_lines(content)
+    terminated = [line for line in lines if line.endswith(b"\n")]
+    newline = default_newline
+    if terminated:
+        newline = b"\r\n" if terminated[-1].endswith(b"\r\n") else b"\n"
+    text = newline.join(line.encode("ascii") for line in [SENTINEL_START, *HOSTS_ENTRIES, SENTINEL_END])
+
+    block = _find_block(lines)
+    if block is not None:
+        start, end = block
+        ending = lines[end][len(lines[end].rstrip(b"\r\n")) :]
+        return b"".join(lines[:start]) + text + ending + b"".join(lines[end + 1 :])
+    if content and not content.endswith(b"\n"):
+        return content + newline + text
+    return content + text + newline
+
+
+def _remove_block(content: bytes) -> bytes:
+    """Remove the block and nothing else."""
+    lines = _split_lines(content)
+    block = _find_block(lines)
+    if block is None:
+        return content
+    start, end = block
+    before, after = b"".join(lines[:start]), b"".join(lines[end + 1 :])
+    if not lines[end].endswith(b"\n"):
+        # The original had no final newline: _add_block put one before the block.
+        before = before.removesuffix(b"\r\n" if lines[start].endswith(b"\r\n") else b"\n")
+    return before + after
+
+
+# --- I/O ---
+
+
+def _read_hosts(path: str) -> bytes:
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _replace_file(path: str, content: bytes) -> None:
+    """Replace a file atomically and keep its owner, mode and extended attributes (POSIX).
+
+    The temp file is in the same directory, so os.replace() stays on one filesystem.
+    """
+    info = os.stat(path)
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".hosts_tmp_")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "wb") as f:
             f.write(content)
+            f.flush()
+            os.fchown(f.fileno(), info.st_uid, info.st_gid)
+            shutil.copystat(path, tmp_path)  # mode, and the SELinux label and ACL on Linux
+            os.utime(tmp_path)  # but not the old time: DNS caches look at it
+            os.fsync(f.fileno())
         os.replace(tmp_path, path)
     except BaseException:
-        # Clean up the temp file if rename failed
+        # Clean up the temp file if the write or the rename failed
         try:
             os.unlink(tmp_path)
         except OSError:
@@ -39,13 +163,82 @@ def _atomic_write(path: str, content: str) -> None:
         raise
 
 
-def is_installed() -> bool:
-    """Check if the hosts file has our entries."""
+def _overwrite(fd: int, content: bytes) -> None:
+    os.lseek(fd, 0, os.SEEK_SET)
+    rest = memoryview(content)
+    while rest:
+        rest = rest[os.write(fd, rest) :]
+    os.ftruncate(fd, len(content))
+    os.fsync(fd)
+
+
+def _restore(fd: int, path: str, original: bytes) -> bool:
+    """Put the original content back. Return whether the file has it."""
     try:
-        with open(get_hosts_path(), "r") as f:
-            return SENTINEL_START in f.read()
-    except Exception:
+        _overwrite(fd, original)
+        return True
+    except OSError:
+        pass
+    try:
+        return _read_hosts(path) == original  # the failed write possibly changed nothing
+    except OSError:
         return False
+
+
+def _write_in_place(path: str, content: bytes, original: bytes) -> None:
+    """Write into the existing file. If that fails, put the original content back."""
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        _overwrite(fd, content)
+    except BaseException as e:
+        if not _restore(fd, path, original):
+            raise _RestoreError(
+                f"Writing {path} failed and the original content could not be restored. "
+                "The file can be damaged. Check it by hand."
+            ) from e
+        raise
+    finally:
+        os.close(fd)
+
+
+def _write_hosts(path: str, content: bytes, original: bytes) -> None:
+    """Write the hosts file through a symlink, with the method that keeps its metadata."""
+    target = os.path.realpath(path)
+    if is_windows():
+        # A replaced file would take the ACL of the temp file. The same file keeps its own.
+        _write_in_place(target, content, original)
+        return
+    try:
+        _replace_file(target, content)
+    except OSError as e:
+        if e.errno not in _MOUNTED_FILE_ERRORS:
+            raise
+        # A container mounts the hosts file itself. It can be written, but not replaced.
+        _write_in_place(target, content, original)
+
+
+def _describe_error(error: Exception, path: str) -> str:
+    """Return the message that the user sees for a failed read or write."""
+    if isinstance(error, _MarkerError):
+        return (
+            f"The NMS block in {path} is damaged: {error}. Nothing was changed. "
+            "Open the file in a text editor. Delete each line that contains NMS-EXPEDITIONS-ONLINE "
+            "and each line that redirects a nomanssky.com host. Then try again."
+        )
+    if not isinstance(error, OSError):
+        return str(error)
+    if isinstance(error, FileNotFoundError):
+        return f"The hosts file {path} does not exist. Create it, then try again."
+    if isinstance(error, PermissionError):
+        return (
+            f"Permission denied for hosts file {path}. Run as administrator. "
+            "If you did, the file is write-protected or another program, such as an antivirus, blocks it."
+        )
+    if error.errno == errno.EROFS:
+        return f"The hosts file {path} is on a read-only filesystem and cannot be changed."
+    if error.errno == errno.EBUSY:
+        return f"The hosts file {path} is busy. Close programs that use it, then try again."
+    return f"Could not change the hosts file {path}: {error.strerror or error}"
 
 
 def _flush_dns_cache() -> None:
@@ -61,71 +254,74 @@ def _flush_dns_cache() -> None:
             pass
 
 
+def _leftover_error(path: str) -> str | None:
+    """Read the hosts file again and name each redirect that is still active."""
+    remaining = _active_redirects(_split_lines(_read_hosts(path)))
+    if not remaining:
+        return None
+    names = ", ".join(sorted(host.decode("ascii") for _, host in remaining))
+    return f"These redirects are still active in {path}: {names}. Delete these lines by hand in a text editor."
+
+
+# --- Public functions ---
+
+
+def is_installed() -> bool:
+    """Check that all redirects are active inside a valid block."""
+    try:
+        return _has_complete_block(_read_hosts(get_hosts_path()))
+    except (OSError, _MarkerError):
+        return False
+
+
+def has_leftover_redirects() -> bool:
+    """Check if any redirect is active anywhere, also outside a valid block. False if the file is unreadable."""
+    try:
+        return bool(_active_redirects(_split_lines(_read_hosts(get_hosts_path()))))
+    except OSError:
+        return False
+
+
+def ensure_readable() -> str | None:
+    """Let all users read the hosts file again (POSIX). Returns error message or None.
+
+    Versions 1.1.1 and 1.1.2 left it at 0600, which breaks name lookups for other users.
+    """
+    if is_windows():
+        return None
+    path = get_hosts_path()
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        if not mode & stat.S_IROTH:
+            os.chmod(path, mode | _READ_ALL)
+    except OSError as e:
+        return _describe_error(e, path)
+    return None
+
+
 def install() -> str | None:
     """Add NMS redirect entries to the hosts file. Returns error message or None."""
-    hosts_path = get_hosts_path()
-
-    if is_installed():
-        return None  # already installed
-
+    path = get_hosts_path()
     try:
-        with open(hosts_path, "r") as f:
-            content = f.read()
-    except PermissionError:
-        return "Permission denied reading hosts file. Run as administrator."
-    except FileNotFoundError:
-        content = ""
-
-    block = "\n".join([SENTINEL_START] + HOSTS_ENTRIES + [SENTINEL_END])
-
-    # Ensure we start on a new line
-    if content and not content.endswith("\n"):
-        content += "\n"
-    content += block + "\n"
-
-    try:
-        _atomic_write(hosts_path, content)
-    except PermissionError:
-        return "Permission denied writing hosts file. Run as administrator."
-
-    _flush_dns_cache()
-    return None
+        original = _read_hosts(path)
+        content = _add_block(original, os.linesep.encode("ascii"))
+        if content != original:
+            _write_hosts(path, content, original)
+            _flush_dns_cache()
+    except (OSError, _MarkerError, _RestoreError) as e:
+        return _describe_error(e, path)
+    return ensure_readable()
 
 
 def uninstall() -> str | None:
     """Remove NMS redirect entries from the hosts file. Returns error message or None."""
-    hosts_path = get_hosts_path()
-
-    if not is_installed():
-        return None  # nothing to remove
-
+    path = get_hosts_path()
     try:
-        with open(hosts_path, "r") as f:
-            lines = f.readlines()
-    except PermissionError:
-        return "Permission denied reading hosts file. Run as administrator."
-
-    # Remove everything between sentinels (inclusive)
-    new_lines = []
-    in_block = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped == SENTINEL_START:
-            in_block = True
-            continue
-        if stripped == SENTINEL_END:
-            in_block = False
-            continue
-        if not in_block:
-            new_lines.append(line)
-
-    # Clean up trailing blank lines
-    content = "".join(new_lines).rstrip("\n") + "\n"
-
-    try:
-        _atomic_write(hosts_path, content)
-    except PermissionError:
-        return "Permission denied writing hosts file. Run as administrator."
-
-    _flush_dns_cache()
-    return None
+        original = _read_hosts(path)
+        content = _remove_block(original)
+        if content != original:
+            _write_hosts(path, content, original)
+            _flush_dns_cache()
+        return ensure_readable() or _leftover_error(path)
+    except (OSError, _MarkerError, _RestoreError) as e:
+        return _describe_error(e, path)
