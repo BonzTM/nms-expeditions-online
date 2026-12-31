@@ -74,12 +74,19 @@ func newLab(t *testing.T) *lab {
 	return l
 }
 
+// givenPorts has every port of freePort. The program opens its port later, so without this a
+// parallel test could get the same one.
+var givenPorts sync.Map
+
 // freePort returns a port below the range that the system gives to clients, so nobody takes
 // it before the program does.
 func freePort(t *testing.T) uint16 {
 	t.Helper()
 	for range 100 {
 		port := uint16(20000 + rand.IntN(12000))
+		if _, given := givenPorts.LoadOrStore(port, true); given {
+			continue
+		}
 		listener, err := net.Listen("tcp4", address(port))
 		if err == nil {
 			if err = listener.Close(); err != nil {
