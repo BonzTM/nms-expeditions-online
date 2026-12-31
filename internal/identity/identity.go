@@ -3,7 +3,6 @@ package identity
 import (
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1" //nolint:gosec // Windows finds a certificate by its SHA-1 thumbprint. Nothing trusts the hash.
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -22,8 +21,9 @@ const (
 	keyBits = 2048
 
 	lifetime = 48 * time.Hour
-	// backdate allows a clock that goes back a little during the run.
-	backdate = time.Hour
+	// backdate allows a clock that the player or the system sets back during the run, also
+	// by a wrong time zone.
+	backdate = 24 * time.Hour
 )
 
 // Identity is the key material of one run. It is only in memory, and nobody changes it
@@ -33,8 +33,6 @@ type Identity struct {
 	Server tls.Certificate
 	// CA is the certificate that a client must trust, in DER form.
 	CA []byte
-	// Thumbprint is the SHA-1 hash of CA. The Windows store finds the certificate by it.
-	Thumbprint [sha1.Size]byte
 	// RevocationList is the empty list of the CA, in DER form. Windows asks for it at
 	// core.RevocationListAddress with RevocationPath.
 	RevocationList []byte
@@ -44,7 +42,7 @@ type Identity struct {
 }
 
 // Generate makes a new CA, a server certificate for the game hosts and an empty
-// revocation list. They are valid from one hour before now until 48 hours after now.
+// revocation list. They are valid from 24 hours before now until 48 hours after now.
 func Generate(now time.Time) (*Identity, error) {
 	key, err := rsa.GenerateKey(rand.Reader, keyBits)
 	if err != nil {
@@ -61,7 +59,6 @@ func Generate(now time.Time) (*Identity, error) {
 	return &Identity{
 		Server:         tls.Certificate{Certificate: made.servers, PrivateKey: key, Leaf: leaf},
 		CA:             made.ca,
-		Thumbprint:     sha1.Sum(made.ca), //nolint:gosec // see the import
 		RevocationList: made.revocationList,
 		RevocationPath: made.revocationPath,
 	}, nil

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
 	"crypto/x509"
 	"fmt"
 	"maps"
@@ -82,7 +81,7 @@ func checkKey(t *testing.T, certificate *x509.Certificate) {
 
 func checkPeriod(t *testing.T, name string, from, until time.Time) {
 	t.Helper()
-	if !from.Equal(testTime.Add(-time.Hour)) || !until.Equal(testTime.Add(48*time.Hour)) {
+	if !from.Equal(testTime.Add(-24*time.Hour)) || !until.Equal(testTime.Add(48*time.Hour)) {
 		t.Errorf("%s is valid from %v until %v", name, from, until)
 	}
 }
@@ -104,9 +103,6 @@ func TestCA(t *testing.T) {
 	}
 	if len(ca.SubjectKeyId) == 0 {
 		t.Error("no subject key identifier")
-	}
-	if made.Thumbprint != sha1.Sum(made.CA) {
-		t.Errorf("thumbprint = %X", made.Thumbprint)
 	}
 	checkKey(t, ca)
 	checkPeriod(t, "the CA", ca.NotBefore, ca.NotAfter)
